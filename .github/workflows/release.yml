@@ -3,20 +3,24 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+permissions: {}
+
+env:
+  TAG: ${{ github.ref_name }}
 
 jobs:
-  release:
+  # Everything that runs code of others, such as the build scripts of libraries, happens here and may only read.
+  build:
     runs-on: windows-latest
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
-    env:
-      GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: The tag, the program and the changelog agree
         run: |
           v="${TAG#v}"
@@ -31,7 +35,40 @@ jobs:
       - name: Package the standalone executable and the single-file ZIP
         shell: pwsh
         run: ./scripts/package.ps1
-      - name: Publish the tagged build
-        run: |
+      - run: cp notes.md LICENSE out && cd out && sha256sum Smooth-U.exe Smooth-U-x64.zip LICENSE > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: out
+          if-no-files-found: error
+
+  # Only this may write, and it runs nothing but the steps below.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: out
+      - run: sha256sum --check --strict SHA256SUMS.txt
+        working-directory: out
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            out/Smooth-U.exe
+            out/Smooth-U-x64.zip
+      - run: |
           if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$TAG" out/Smooth-U.exe out/Smooth-U-x64.zip LICENSE --verify-tag --title "Smooth U ${TAG#v}" --notes-file notes.md
+          gh release create "$TAG" out/Smooth-U.exe out/Smooth-U-x64.zip out/LICENSE out/SHA256SUMS.txt --verify-tag --title "Smooth U ${TAG#v}" --notes-file out/notes.md

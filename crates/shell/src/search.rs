@@ -110,13 +110,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
-    if let Some(x) = calc::eval(q) {
+    if let Some(x) = calc::eval(q, smooth_platform::util::decimal_comma()) {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if let Some(s) = quickadd::timer_command(q) {
-        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
+    if let Some(s) = quickadd::timer(q) {
+        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
@@ -189,7 +189,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
@@ -212,6 +212,8 @@ mod tests {
         assert_eq!(first("2+2*3"), "8");
         assert_eq!(first("timer 10"), "Timer 10m");
         assert!(matches!(results(&st, "计时10分钟")[0].act, Act::Timer(600)));
+        assert_eq!(first("таймер 10"), "Timer 10m");
+        assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");

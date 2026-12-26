@@ -6,6 +6,12 @@
 
 Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https://github.com/fursonek/smooth) 的基础上独立维护。它保留原版的窗口切换、媒体控制、日历、便签和计时器，加入简体中文、可整理的开始菜单，以及隐藏任务栏后仍能看见的精简状态栏。
 
+## 0.6.0 更新
+
+同步 [Smooth v0.6.0](https://github.com/fursonek/smooth/releases/tag/v0.6.0)。新增 16 种界面语言、多语言日程和计时、最小化窗口预览、剪贴板批量清理和个人日程倒计时。设置可保持打开，Win 和 Alt+Tab 在全屏游戏中也会遵循你的快捷键设置。
+
+保留 Smooth U 的开始菜单收纳、输入法切换、精简栏、独立定位与高优先自启。圆形桌面按钮支持靠边放置。音乐胶囊继续使用当前播放器的音频，低音量时频谱更灵敏。[查看更新记录](CHANGELOG.md)
+
 ## 0.5.2 桌面音乐识别
 
 播放网易云音乐后，胶囊可通过音频会话和窗口标题显示歌名与歌手。也支持 QQ 音乐、酷狗、酷我、Spotify 和 foobar2000 的常见标题格式。展开胶囊可切换来源。仅有标题信息时，点击「打开」回到播放器。详见[中文指南](docs/zh-CN.md)。
@@ -75,6 +81,6 @@ cargo build --release --locked -p smooth-shell
 
 [参与开发](CONTRIBUTING.md) · [界面与架构](docs/DESIGN.md) · [原项目说明](https://github.com/fursonek/smooth/tree/bb7839b2af36fa1b388bcac12f394ab8915d536e)
 
-最初基于 Smooth 0.4.0 的 [bb7839b](https://github.com/fursonek/smooth/commit/bb7839b2af36fa1b388bcac12f394ab8915d536e)，现已同步 [Smooth 0.5.0](https://github.com/fursonek/smooth/tree/v0.5.0)，由 Walifun 于 2026-12-25 至 2026-12-26 修改。感谢原作者和所有贡献者。Smooth U 是非官方衍生项目，与原作者和 Microsoft 均无隶属关系。
+最初基于 Smooth 0.4.0 的 [bb7839b](https://github.com/fursonek/smooth/commit/bb7839b2af36fa1b388bcac12f394ab8915d536e)，现已同步 [Smooth 0.6.0](https://github.com/fursonek/smooth/tree/v0.6.0)，由 Walifun 独立维护。感谢原作者和所有贡献者。Smooth U 是非官方衍生项目，与原作者和 Microsoft 均无隶属关系。
 
 项目整体沿用 [GNU GPL v3.0](LICENSE)。`motion`、`shapes`、`compose` 保留各自的 MIT 或 Apache-2.0 许可。天气数据来自 [Open-Meteo](https://open-meteo.com/)（CC BY 4.0）。Windows 是 Microsoft 的商标。截图使用程序内置演示数据。

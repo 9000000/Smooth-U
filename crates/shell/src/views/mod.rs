@@ -66,7 +66,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
-        What::Menu(Menu::Language) => tr("Keyboard layout").into(),
+        What::Menu(Menu::Keyboard) => tr("Keyboard layout").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -79,8 +79,8 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Compact | What::Island(I::Status) => LANGUAGE | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
-        What::Island(I::Desktop) => VIEW,
         What::Island(I::Tray) => TRAY | ICONS,
+        What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -100,7 +100,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(Menu::Language) => VIEW | LANGUAGE,
+        What::Menu(Menu::Keyboard) => VIEW | LANGUAGE,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(Page::Bar) => ARRANGE | VIEW | EDIT | ICONS | UPDATE,
@@ -249,7 +249,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let start = key(&st, &What::Start);
         st.cfg.bar.start_folders = vec![vec!["editor".into(), "files".into()]];

@@ -49,7 +49,11 @@ fn borderless_start() -> Result<()> {
     }
     let mut app = App::new(Run { logon: false, hands_off: true, screens: 1 })?;
     app.st.cfg.general.replace_taskbar = false;
-    app.st.cfg.general.win_key = true;
+    // Drive the handler directly without installing global keyboard hooks.
+    app.st.cfg.general.win_key = false;
+    app.st.cfg.general.alt_tab = false;
+    app.st.cfg.general.media_keys = false;
+    app.st.cfg.general.clips_key = false;
     app.st.cfg.games.step_aside = true;
     let mut child =
         std::process::Command::new(std::env::current_exe().unwrap()).env("SMOOTH_GAME_FIXTURE", "1").args(["--exact", "app::fullscreen_tests::borderless_start", "--ignored"]).spawn().unwrap();
@@ -73,7 +77,7 @@ fn borderless_start() -> Result<()> {
         assert_eq!(wins::foreground(), h, "fixture must have focus");
         app.windows();
         app.look_around();
-        assert!(app.game && keys::GAME.load(Relaxed) && keys::FULLSCREEN.load(Relaxed));
+        assert!(app.game && !keys::WIN_ONLY.load(Relaxed));
         assert!(!unsafe { IsWindowVisible(util::hwnd(input)).as_bool() });
         app.run.hands_off = false;
         app.key(keys::Key::Win);
@@ -85,9 +89,9 @@ fn borderless_start() -> Result<()> {
         assert_eq!(unsafe { util::id(WindowFromPoint(pt)) }, input);
         match mode {
             "outside click" => {
-                app.event(Ev::Press(input, win::Button::Left, 15, 15));
+                app.event(Ev::Press(input, win::Button::Left, pt.x, pt.y));
                 assert!(app.panel().is_some());
-                app.event(Ev::Release(input, win::Button::Left, 15, 15));
+                app.event(Ev::Release(input, win::Button::Left, pt.x, pt.y));
             }
             "escape" => app.event(Ev::Key(VK_ESCAPE.0)),
             _ => app.key(keys::Key::Win),

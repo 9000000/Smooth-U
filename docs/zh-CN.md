@@ -4,13 +4,22 @@
 
 在「设置 → 悬浮栏」中添加、移除或移动圆形「显示桌面」按钮。点击一次显示桌面，再点一次可恢复窗口。保留旧布局的用户可以手动添加。
 
-Windows 任务视图底部可能保留系统任务栏的空位。启用 Win 键接管后，游戏模式下单按 Win 仍可打开 Smooth U 开始菜单，Win+Tab 和 Alt+Tab 继续交给 Windows。
+Windows 任务视图底部可能保留系统任务栏的空位。启用 Win 键接管后，游戏模式下单按 Win 仍可打开 Smooth U 开始菜单，点击菜单外、按 Esc 或再按一次 Win 可返回原窗口。Alt+Tab 遵循「设置 → 快捷键」中的选择，Win+Tab 仍由 Windows 处理。
+
+将「显示桌面」排在最后且不设置自定义位置，空间足够时按钮会靠近屏幕右侧。再次点击只恢复本次收起的窗口。
+
+### 0.6.0 常用操作
+
+- Win+N 打开通知，Win+Ctrl+V 调整各应用音量，Ctrl+Esc 打开开始菜单。相应功能及快捷键需已启用。
+- 输入「明天下午3点看牙医」创建日程，或输入「计时10分钟」设置计时器。可使用界面语言、英语和已安装键盘对应的支持语言。
+- 在剪贴板列表中可一次清除所有未保留的项目。来自通知的验证码仅在固定后保存到磁盘，旧的未固定验证码会被清理。
+- 可在 Wi-Fi 列表重新扫描网络，在「设置 → AI 额度」选择 Claude 桌面应用。
 
 ### 胶囊支持桌面音乐播放器
 
 - 在没有 Windows 媒体信息时，结合本机音频会话和播放器窗口标题识别歌名、歌手及播放状态。新增网易云音乐、QQ 音乐、酷狗、酷我、Spotify 和 foobar2000 的常见标题格式。
 - 桌面音乐播放时优先显示。多个来源并存时，可展开胶囊，点击音乐卡片右上角的切换按钮。
-- 播放器提供 Windows 媒体会话时，继续使用原生封面、进度和控制功能。只有标题信息时，点击「打开」即可回到播放器。
+- 播放器提供 Windows 媒体会话时，继续使用原生封面、进度和控制功能。点击主面板的封面或标题可回到能识别的播放器。
 - 圆形封面优先使用系统媒体会话提供的图片。网易云音乐还能按歌名和歌手只读查找本地缓存。未找到匹配封面时保留应用图标。
 - 「设置 → 主面板 → 联网获取专辑封面」默认关闭。开启后，本地没有匹配封面时，会将歌名和歌手发送给 MusicBrainz，并用匹配到的发行版本 ID 从 Cover Art Archive 下载图片。
 - 频谱仅采集当前播放器进程及其子进程。多个标签页共用同一音频进程时无法单独区分。无法唯一识别进程或系统不支持进程音频采集时，频谱保持静止。
@@ -45,13 +54,13 @@ Smooth U 基于 [Smooth 0.4.0 的 bb7839b](https://github.com/fursonek/smooth/co
 ## 切换语言
 
 点击悬浮栏中间的胶囊，再点击齿轮。英文界面选 **Settings → General → Language → 简体中文**。选择后立即生效。
-「自动」会识别 Windows 的简体中文显示语言和区域格式。手动选择的语言优先。
+「自动」跟随 Windows 显示语言。可以手动选择 16 种语言之一，旧设置 zh 会自动对应简体中文 zh-cn。切换输入法仍请点击时钟旁的语言标识。
 
 也可以在程序退出后，修改数据目录中 `config.toml` 现有的 `[general]` 段。
 
 ```toml
 [general]
-language = "zh"
+language = "zh-cn"
 ```
 
 默认数据目录为 `%LOCALAPPDATA%\Smooth U`。如果设置了 `SMOOTH_HOME`，程序会使用该目录。
@@ -127,9 +136,9 @@ language = "zh"
 ```powershell
 cargo test --workspace --locked
 cargo build --release --locked -p smooth-shell
-.\target\release\smooth.exe --render settings-general general.png zh
-.\target\release\smooth.exe --render settings-bar bar.png zh
-.\target\release\smooth.exe --render menu-language keyboards.png zh
+.\target\release\smooth.exe --render settings-general general.png zh-cn
+.\target\release\smooth.exe --render settings-bar bar.png zh-cn
+.\target\release\smooth.exe --render menu-keyboard keyboards.png zh-cn
 .\target\release\smooth.exe --version
 ```
 
@@ -139,4 +148,4 @@ cargo build --release --locked -p smooth-shell
 $env:RUSTFLAGS = "-C link-self-contained=yes -C linker=rust-lld"
 ```
 
-翻译表位于 `crates/core/src/zh.txt`。程序会将缺少译文的条目显示为英文。测试会检查翻译键、占位符、语言切换、日期格式和中文输入。
+翻译表位于 `crates/core/src/lang/zh-cn.txt`。程序会将缺少译文的条目显示为英文。测试会检查翻译键、占位符、语言切换、日期格式和中文输入。

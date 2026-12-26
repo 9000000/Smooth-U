@@ -113,12 +113,13 @@ pub fn span(secs: i64) -> String {
     }
     let m = (secs.max(0) + 30) / 60;
     if zh {
+        let (hour, minute) = if crate::i18n::language_code() == "zh-tw" { ("小時", "分鐘") } else { ("小时", "分钟") };
         return match m {
-            0..60 => format!("{m}分钟"),
-            60..1440 if m % 60 == 0 => format!("{}小时", m / 60),
-            60..1440 => format!("{}小时{}分", m / 60, m % 60),
+            0..60 => format!("{m}{minute}"),
+            60..1440 if m % 60 == 0 => format!("{}{hour}", m / 60),
+            60..1440 => format!("{}{hour}{}分", m / 60, m % 60),
             _ if m / 60 % 24 == 0 => format!("{}天", m / 1440),
-            _ => format!("{}天{}小时", m / 1440, m / 60 % 24),
+            _ => format!("{}天{}{hour}", m / 1440, m / 60 % 24),
         };
     }
     if m >= 1440 {

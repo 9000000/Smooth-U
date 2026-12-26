@@ -49,7 +49,7 @@ fn grid(st: &State) -> Vec<Vec<String>> {
 const HEAD: f32 = 36.0;
 #[test]
 fn pins_get_two_extra_rows_only_when_other_sections_are_closed() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En, accent: None };
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
     let mut st = State::new(Default::default(), look);
     st.cfg.bar.start_pins = Some((0..COLS * 6).map(|i| i.to_string()).collect());
     st.cfg.search.recent = true;
