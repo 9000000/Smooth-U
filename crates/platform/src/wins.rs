@@ -103,7 +103,7 @@ fn window_aumid(h: HWND) -> Option<String> {
         (!t.is_empty()).then_some(t)
     }
 }
-fn process_aumid(pid: u32) -> Option<String> {
+pub(crate) fn process_aumid(pid: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let (mut b, mut n) = ([0u16; 256], 256u32);
@@ -154,6 +154,14 @@ impl Lister {
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
         owners.retain(|h, _| live.contains(h));
         out
+    }
+}
+
+pub fn toggle_desktop() -> Result<()> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    unsafe {
+        let shell: IShellDispatch4 = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
+        shell.ToggleDesktop()
     }
 }
 
@@ -550,6 +558,15 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "requires a live Explorer shell"]
+    fn desktop_automation_available() {
+        use windows::Win32::System::Com::*;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _: IShellDispatch4 = CoCreateInstance(&Shell, None, CLSCTX_ALL).unwrap();
+        }
+    }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {
         assert!(!listed_game(""));

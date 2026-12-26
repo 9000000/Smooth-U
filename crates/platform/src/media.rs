@@ -1,4 +1,5 @@
 //! What is playing, from whichever app plays it.
+pub mod artwork;
 mod desktop;
 use crate::image::{self, Pixels};
 use crate::Post;

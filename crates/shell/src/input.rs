@@ -1039,6 +1039,18 @@ impl App {
         };
         match k {
             Key::Win => {
+                if self.st.cfg.general.replace_taskbar && !self.run.hands_off {
+                    smooth_platform::taskbar::cover();
+                    self.after(Tick::Cover, 160);
+                }
+                if self.game {
+                    // The input surface must be visible before open() takes focus.
+                    for screen in &self.screens {
+                        screen.vanish(false);
+                        screen.raise();
+                    }
+                }
+                self.after(Tick::Look, 80);
                 if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
                     self.close(true)
                 } else {

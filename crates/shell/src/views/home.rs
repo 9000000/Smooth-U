@@ -136,7 +136,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
     match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
+        Some(k) => ui.p.image(&k.1, cover, cover.w / 2.0, 1.0),
         None => {
             ui.p.fill(cover, 13.0, c.track);
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));

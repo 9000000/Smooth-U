@@ -312,6 +312,8 @@ pub enum Click {
     Middle,
 }
 
+mod popup;
+
 /// Tell the icon's owner it was clicked at a point on screen.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32) {
     unsafe {
@@ -320,6 +322,9 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32) {
         }
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
+        if c == Click::Right && pid != 0 {
+            popup::watch(pid, x, y);
+        }
         let _ = AllowSetForegroundWindow(pid);
         let modern = i.version >= 4;
         let send = |msg: u32| {

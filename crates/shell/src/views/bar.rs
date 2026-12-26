@@ -75,7 +75,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
-        s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
+        s.tip = if i == Island::Desktop { Some(whole.0) } else { (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone()) };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i, false);
 }
@@ -133,6 +133,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Desktop => Some((tr("Show desktop").into(), Act::ShowDesktop)),
         Island::Wallpaper => w("Wallpaper"),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -270,6 +271,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
     match i {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
+        Island::Desktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18., ui.c.text)),
         Island::Tray => return tray(f, st, ctx),
         Island::Status => {
             f.gap(6.0);
@@ -651,7 +653,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, r.w / 2.0, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });

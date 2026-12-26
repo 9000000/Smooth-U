@@ -126,6 +126,7 @@ pub struct Services {
     pub language: Sender<os::language::Cmd>,
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
+    art: Sender<Option<media::artwork::Request>>,
     pub net: Sender<net::Cmd>,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
@@ -196,7 +197,8 @@ pub struct App {
     visible: bool,
     input_visible: bool,
     pub input_target: Option<isize>,
-    listening: bool,
+    art: Option<media::artwork::Request>,
+    listening: Option<(String, u32)>,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -251,6 +253,7 @@ impl App {
         let to = Services {
             language: os::language::start(link.post(Msg::Language)),
             audio: audio::start(link.post(Msg::Sound)),
+            art: media::artwork::worker(link.post(Msg::Artwork)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: notify::start(link.post(Msg::Notes)),
@@ -298,7 +301,8 @@ impl App {
             visible: true,
             input_visible: false,
             input_target: None,
-            listening: false,
+            art: None,
+            listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -507,16 +511,14 @@ impl App {
             self.at(Tick::Pill, t);
         }
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
-        if dance != self.listening {
-            self.listening = dance;
-            if dance {
-                audio::listen(self.link.post(Msg::Levels));
-            } else {
-                audio::stop_listening();
-                for s in &self.screens {
-                    s.levels(&[0.0; 5], Duration::from_millis(250));
-                }
+        let source = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.as_str());
+        if source != self.listening.as_ref().map(|v| v.0.as_str()) {
+            audio::stop_listening();
+            self.st.levels = [0.; 5];
+            for s in &self.screens {
+                s.levels(&self.st.levels, Duration::from_millis(140));
             }
+            self.listening = source.map(|id| (id.to_owned(), audio::listen(id.to_owned(), self.link.post(Msg::Levels))));
         }
     }
 
@@ -851,6 +853,28 @@ impl App {
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
 
+    fn update_art(&mut self) {
+        let st = &mut self.st;
+        let request = st.track.as_ref().and_then(|t| media::artwork::Request::for_track(t, st.cfg.home.online_covers));
+        if request != self.art {
+            self.art = request;
+            st.cover = None;
+            let _ = self.to.art.send(self.art.clone());
+        }
+        if let Some(p) = st.track.as_ref().and_then(|t| t.cover.clone()) {
+            if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
+                self.set_cover(p);
+            }
+        } else if self.art.is_none() {
+            st.cover = None;
+        }
+        self.dirty |= topic::MEDIA;
+    }
+    fn set_cover(&mut self, p: std::sync::Arc<os::image::Pixels>) {
+        let tint = smooth_core::color::accent(&p.rgba());
+        self.st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
+        self.dirty |= topic::MEDIA;
+    }
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
@@ -865,20 +889,18 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
-                let new = t.as_ref().and_then(|t| t.cover.clone());
-                match new {
-                    Some(p) => {
-                        if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
-                            let tint = smooth_core::color::accent(&p.rgba());
-                            st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
-                        }
-                    }
-                    None => st.cover = None,
-                }
                 st.track = t;
-                self.dirty |= topic::MEDIA;
+                self.update_art();
             }
-            Msg::Levels(v) => {
+            Msg::Artwork((key, p)) => {
+                if self.art.as_ref() == Some(&key) {
+                    self.set_cover(p);
+                }
+            }
+            Msg::Levels((generation, v)) => {
+                if self.listening.as_ref().is_none_or(|l| l.1 != generation) {
+                    return;
+                }
                 st.levels = v;
                 for s in self.screens.iter().filter(|s| s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60));
@@ -911,7 +933,10 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
-            Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
+            Msg::Windows(wins::Change::Foreground) => {
+                self.tray_foreground(false);
+                self.after(Tick::Look, 40);
+            }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.hands_off {
@@ -1212,7 +1237,8 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
+        keys::GAME.store(self.game, Relaxed);
+        if on && (g.win_key || !self.game && (g.alt_tab || g.media_keys || clips)) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1322,7 +1348,7 @@ impl App {
         }
     }
 
-    /// Step aside on screens where something covers everything; let go of the keys during games.
+    /// Step aside during games while preserving the configured Start key.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
@@ -1338,7 +1364,7 @@ impl App {
                 covered.push(s.m.id);
             }
         }
-        let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
+        let game = self.panel() != Some(&What::Start) && self.st.cfg.games.step_aside && !covered.is_empty() && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
             wins::fullscreen(front).is_some() && known || wins::game_running()
@@ -1347,7 +1373,10 @@ impl App {
             self.game = game;
             if game {
                 self.close(false);
-                keys::stop();
+                keys::GAME.store(true, Relaxed);
+                if !self.st.cfg.general.win_key {
+                    keys::stop();
+                }
             } else {
                 self.take_over();
             }
@@ -1982,6 +2011,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.home.online_covers != now.home.online_covers {
+            self.update_art();
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

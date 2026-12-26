@@ -31,6 +31,7 @@ pub enum Key {
     Mute,
 }
 
+pub static GAME: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
@@ -76,6 +77,7 @@ struct Verdict {
 }
 struct On {
     win: bool,
+    game: bool,
     alt_tab: bool,
     volume: bool,
     clips: bool,
@@ -169,6 +171,14 @@ impl Machine {
             }
             _ => {}
         }
+        // In a game only the bare Windows key belongs to Smooth. Preserve
+        // Windows shortcuts and do not replace Alt+Tab or the volume keys.
+        if on.game {
+            if self.win && down {
+                self.used = true;
+            }
+            return out;
+        }
         if on.volume && !self.win {
             let k = match v {
                 VK_VOLUME_UP => Some(Key::VolumeUp),
@@ -246,7 +256,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-                let on = On { win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
+                let on = On {
+                    game: GAME.load(Relaxed),
+                    win: WIN.load(Relaxed),
+                    alt_tab: ALT_TAB.load(Relaxed),
+                    volume: VOLUME.load(Relaxed),
+                    clips: CLIPS.load(Relaxed),
+                    switching: SWITCHING.load(Relaxed),
+                };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
@@ -304,7 +321,7 @@ pub fn start(post: Post<Key>) {
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
 }
-/// Remove the hook entirely, for example while a game runs.
+/// Remove the hook entirely when no enabled shortcut needs it.
 pub fn stop() {
     let t = THREAD.load(Relaxed);
     if t != 0 {
@@ -324,7 +341,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win: true, alt_tab: true, volume: true, clips: true, switching: false };
+    const ALL: On = On { game: false, win: true, alt_tab: true, volume: true, clips: true, switching: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
     }
@@ -337,6 +354,19 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
         assert!(v.iter().all(|v| !v.swallow));
+    }
+    #[test]
+    fn game_keeps_only_bare_win() {
+        let game = On { game: true, ..ALL };
+        for win in [LWIN, VK_RWIN.0] {
+            assert_eq!(run(&mut Machine::default(), &game, &[(win, true), (win, false)])[1].key, Some(Key::Win));
+            let v = run(&mut Machine::default(), &game, &[(win, true), (TAB, true), (TAB, false), (win, false)]);
+            assert!(v.iter().all(|s| *s == Verdict::default()));
+            for other in [0x41, 0x56, 0x31] {
+                assert!(run(&mut Machine::default(), &game, &[(win, true), (other, true), (other, false), (win, false)]).iter().all(|v| *v == Verdict::default()));
+            }
+        }
+        assert!(run(&mut Machine::default(), &game, &[(ALT, true), (TAB, true), (TAB, false), (ALT, false)]).iter().all(|v| *v == Verdict::default()));
     }
     #[test]
     fn windows_shortcuts_stay_with_windows() {
@@ -408,7 +438,7 @@ mod tests {
     }
     #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
+        let off = On { game: false, win: false, alt_tab: false, volume: false, clips: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

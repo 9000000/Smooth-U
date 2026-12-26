@@ -158,6 +158,7 @@ pub enum Act {
     Ungroup(String),
     ChooseKeyboard(os::language::Key),
     ToggleInputMode,
+    ShowDesktop,
     SelectIsland(Island),
     MoveIsland(isize),
     None,

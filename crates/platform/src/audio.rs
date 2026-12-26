@@ -278,51 +278,137 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
 pub const BANDS: usize = 5;
 static LISTENING: AtomicU32 = AtomicU32::new(0);
 
-/// Listen to what is being played and report how loud each band is, about 30 times a second.
-/// Only the loudness leaves this function; the sound itself is thrown away.
-pub fn listen(post: Post<[f32; BANDS]>) {
+/// Match the media identity to the process that actually owns the audio
+/// session, which may be a browser's audio service rather than its UI.
+fn matches_player(source: &str, exe: &str) -> bool {
+    if source.is_empty() || exe.is_empty() {
+        return false;
+    }
+    if source.eq_ignore_ascii_case(exe) {
+        return true;
+    }
+    if source.contains(['\\', '/']) {
+        return false;
+    }
+    let stem = crate::util::file_stem(exe).to_ascii_lowercase();
+    let id = source.to_ascii_lowercase();
+    if id == stem || id == format!("{stem}.exe") {
+        return true;
+    }
+    match stem.as_str() {
+        "chrome" => id == "googlechrome" || id.starts_with("chrome."),
+        "msedge" => id == "microsoftedge" || id.starts_with("msedge.") || id.starts_with("microsoft.microsoftedge_"),
+        "firefox" => id.starts_with("mozilla.firefox"),
+        "cloudmusic" => id.contains("cloudmusic"),
+        "spotify" => id.starts_with("spotify"),
+        "qqmusic" => id.contains("qqmusic"),
+        _ => false,
+    }
+}
+fn player_pid(source: &str) -> Option<u32> {
+    let mut matches = Vec::new();
+    for (pid, exe, active) in music_outputs(|_| true).ok()? {
+        if pid != 0 && active && (matches_player(source, &exe) || crate::wins::process_aumid(pid).is_some_and(|s| !s.is_empty() && source.eq_ignore_ascii_case(&s))) {
+            matches.push(pid);
+        }
+    }
+    matches.sort_unstable();
+    matches.dedup();
+    // Do not guess between unrelated profiles, or fall back to the system mix.
+    if matches.len() == 1 {
+        matches.pop()
+    } else {
+        None
+    }
+}
+
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(Sender<()>);
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+fn process_client(pid: u32) -> Result<IAudioClient> {
+    use std::mem::ManuallyDrop;
+    use windows::Win32::System::Com::StructuredStorage::*;
+    use windows::Win32::System::Variant::VT_BLOB;
+    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE },
+        },
+    };
+    let blob = BLOB { cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32, pBlobData: (&mut params as *mut AUDIOCLIENT_ACTIVATION_PARAMS).cast() };
+    // The BLOB borrows our stack, so it must not be freed by PropVariantClear.
+    let args =
+        ManuallyDrop::new(PROPVARIANT { Anonymous: PROPVARIANT_0 { Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 { vt: VT_BLOB, Anonymous: PROPVARIANT_0_0_0 { blob }, ..Default::default() }) } });
+    let (tx, rx) = channel();
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated(tx).into();
+    unsafe {
+        let op = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*args), &handler)?;
+        rx.recv_timeout(Duration::from_secs(4)).map_err(|_| Error::from(windows::Win32::Foundation::E_FAIL))?;
+        let (mut status, mut it) = (HRESULT(0), None);
+        op.GetActivateResult(&mut status, &mut it)?;
+        status.ok()?;
+        it.ok_or_else(|| Error::from(windows::Win32::Foundation::E_FAIL))?.cast()
+    }
+}
+
+pub fn listen(source: String, post: Post<(u32, [f32; BANDS])>) -> u32 {
     let me = LISTENING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("levels", move || {
         while LISTENING.load(Relaxed) == me {
-            // The output may change or vanish; start over with whatever is there.
-            let _ = capture(me, &post);
-            std::thread::sleep(Duration::from_millis(500));
+            if let Some(pid) = player_pid(&source) {
+                let _ = capture(me, &source, pid, &post);
+            }
+            post((me, [0.; BANDS]));
+            std::thread::sleep(Duration::from_millis(1100));
         }
     });
+    me
 }
 pub fn stop_listening() {
     LISTENING.fetch_add(1, Relaxed);
 }
 
 const N: usize = 1024;
-fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
+fn start_capture(pid: u32) -> Result<(IAudioClient, IAudioCaptureClient)> {
     unsafe {
-        let d = enumerator()?.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
-        let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
-        let f = c.GetMixFormat()?;
-        let (channels, rate, bits) = ((*f).nChannels as usize, (*f).nSamplesPerSec as f32, (*f).wBitsPerSample);
-        let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, f, None);
-        CoTaskMemFree(Some(f as _));
-        r?;
-        // The shared mix is always 32-bit float.
-        if bits != 32 || channels == 0 {
-            return Ok(());
-        }
+        let c = process_client(pid)?;
+        let f = WAVEFORMATEX { wFormatTag: WAVE_FORMAT_PCM as u16, nChannels: 2, nSamplesPerSec: 44100, nAvgBytesPerSec: 176400, nBlockAlign: 4, wBitsPerSample: 16, cbSize: 0 };
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2_000_000, 0, &f, None)?;
         let cap: IAudioCaptureClient = c.GetService()?;
         c.Start()?;
+        Ok((c, cap))
+    }
+}
+fn capture(me: u32, source: &str, pid: u32, post: &Post<(u32, [f32; BANDS])>) -> Result<()> {
+    unsafe {
+        let (c, cap) = start_capture(pid)?;
+        let mut check = std::time::Instant::now();
+        let channels = 2;
+        let rate = 44100.;
         let mut ring = vec![0f32; N];
         let mut at = 0;
         let mut out = [0f32; BANDS];
         let mut quiet = 0;
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
+            if check.elapsed() >= Duration::from_secs(2) {
+                if player_pid(source) != Some(pid) {
+                    break;
+                }
+                check = std::time::Instant::now();
+            }
             let mut any = false;
             while cap.GetNextPacketSize()? > 0 {
                 let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
                 cap.GetBuffer(&mut p, &mut n, &mut flags, None, None)?;
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || p.is_null();
                 for i in 0..n as usize {
-                    let s = if silent { 0.0 } else { (0..channels).map(|k| *(p as *const f32).add(i * channels + k)).sum::<f32>() / channels as f32 };
+                    let s = if silent { 0.0 } else { (0..channels).map(|k| *(p as *const i16).add(i * channels + k) as f32 / 32768.).sum::<f32>() / channels as f32 };
                     ring[at] = s;
                     at = (at + 1) % N;
                 }
@@ -335,8 +421,11 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
                 *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * 0.80 + n * 0.20 };
             }
             quiet = if out.iter().all(|v| *v < 0.01) { quiet + 1 } else { 0 };
+            if quiet == 4 {
+                post((me, [0.; BANDS]));
+            }
             if quiet < 4 {
-                post(out);
+                post((me, out));
             }
         }
         c.Stop()
@@ -394,6 +483,88 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn player_routing() {
+        assert!(matches_player("Chrome", r"C:\Browser\chrome.exe"));
+        assert!(matches_player("NetEase.CloudMusic", r"D:\Music\cloudmusic.exe"));
+        assert!(!matches_player("Chrome", r"C:\Browser\msedge.exe"));
+        assert!(!matches_player(r"D:\App\music.exe", r"C:\Other\music.exe"));
+    }
+    #[test]
+    #[ignore = "needs Windows process loopback"]
+    fn isolated_client() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let (c, cap) = start_capture(std::process::id()).unwrap();
+        std::thread::sleep(Duration::from_millis(105));
+        unsafe {
+            let _ = cap.GetNextPacketSize().unwrap();
+            c.Stop().unwrap();
+        }
+    }
+    #[test]
+    #[ignore = "Windows with a render endpoint; emits a brief low-level test signal"]
+    fn process_isolation() {
+        // Use a second copy of this test as the silent process. Do not sample other apps.
+        if std::env::var_os("SMOOTH_SILENT_CHILD").is_some() {
+            std::thread::sleep(Duration::from_millis(1200));
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "audio::tests::process_isolation", "--ignored"]).env("SMOOTH_SILENT_CHILD", "1").spawn().unwrap();
+        #[link(name = "winmm")]
+        unsafe extern "system" {
+            fn PlaySoundW(sound: *const u8, module: isize, flags: u32) -> i32;
+        }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let (a, audio) = start_capture(std::process::id()).unwrap();
+            let (b, other) = start_capture(child.id()).unwrap();
+            let size = 22050u32;
+            let mut wave = b"RIFF".to_vec();
+            wave.extend((size + 36).to_le_bytes());
+            wave.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+            wave.extend(44100u32.to_le_bytes());
+            wave.extend(88200u32.to_le_bytes());
+            wave.extend(b"\x02\0\x10\0data");
+            wave.extend(size.to_le_bytes());
+            for i in 0..size / 2 {
+                wave.extend(((6. * (i as f32 * std::f32::consts::TAU / 63.).sin()) as i16).to_le_bytes());
+            }
+            let t = std::thread::spawn(move || PlaySoundW(wave.as_ptr(), 0, 6));
+            let mut amplitude = [0.0f32; 2];
+            for _ in 0..18 {
+                std::thread::sleep(Duration::from_millis(30));
+                for (idx, cap) in [&audio, &other].into_iter().enumerate() {
+                    while cap.GetNextPacketSize().unwrap() > 0 {
+                        let (mut p, mut n, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                        cap.GetBuffer(&mut p, &mut n, &mut flags, None, None).unwrap();
+                        if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 == 0 && !p.is_null() {
+                            // PCM conversion can dither digital silence by one bit.
+                            // Compare the amplitude at 700 Hz over full cycles.
+                            for chunk in std::slice::from_raw_parts(p.cast::<i16>(), n as usize * 2).as_chunks::<126>().0 {
+                                let mut x = 0.;
+                                let mut y = 0.;
+                                for (i, pair) in chunk.as_chunks::<2>().0.iter().enumerate() {
+                                    let (sin, cos) = (i as f32 * std::f32::consts::TAU / 63.).sin_cos();
+                                    x += sin * pair[0] as f32;
+                                    y += cos * pair[0] as f32;
+                                }
+                                amplitude[idx] = amplitude[idx].max(2. * x.hypot(y) / 63.);
+                            }
+                        }
+                        cap.ReleaseBuffer(n).unwrap();
+                    }
+                }
+            }
+            assert_ne!(t.join().unwrap(), 0);
+            a.Stop().unwrap();
+            b.Stop().unwrap();
+            eprintln!("700 Hz signal / silent sibling = {amplitude:?}");
+            assert!(amplitude[0] > 3. && amplitude[1] < 0.75);
+        }
+        assert!(child.wait().unwrap().success());
+    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {

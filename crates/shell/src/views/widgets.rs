@@ -515,7 +515,7 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
                 let side = (shot.h - 16.0).min(104.0);
                 let tint = music_color(ui.st);
                 ui.p.fill_gradient(shot, 9.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.08))], true);
-                ui.p.image(&cover.1, shot.center(side, side), 10.0, 1.0);
+                ui.p.image(&cover.1, shot.center(side, side), side / 2.0, 1.0);
                 return;
             }
         }
