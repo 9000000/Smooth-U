@@ -2,7 +2,7 @@
 param([string]$Destination = (Join-Path $PSScriptRoot '..\out'))
 $ErrorActionPreference = 'Stop'
 $binary = Join-Path $PSScriptRoot '..\target\release\smooth.exe'
-$null = New-Item -ItemType Directory -Path $Destination -Force
+$Destination = (New-Item -ItemType Directory -Path $Destination -Force).FullName
 $asset = Join-Path $Destination 'Smooth-U.exe'
 $archive = Join-Path $Destination 'Smooth-U-x64.zip'
 Copy-Item -LiteralPath $binary -Destination $asset -Force
