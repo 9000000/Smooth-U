@@ -46,7 +46,10 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(
+    #[repr(u8)]
+    Lang { Auto, En, Pl, Zh }
+);
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -109,6 +112,7 @@ impl Island {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub compact: Compact,
     pub general: General,
     pub look: Look,
     pub bar: Bar,
@@ -159,10 +163,16 @@ pub struct Look {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub shadow: BarShadow,
+    pub input_language: bool,
+    /// Percentage of the row's unused space to put before each island.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub positions: BTreeMap<Island, u8>,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
     pub hide: Hide,
+    pub hide_delay_ms: u16,
     /// Only while the bar never hides.
     pub reserve_space: bool,
     pub magnify: bool,
@@ -172,6 +182,8 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    pub start_folders: Vec<Vec<String>>,
+    pub collapsed: [bool; 3],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -280,14 +292,85 @@ impl Default for Look {
         }
     }
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Compact {
+    pub inset: u8,
+    pub enabled: bool,
+    pub edge: Edge,
+    pub position: u8,
+    pub time: bool,
+    pub date: bool,
+    pub battery: bool,
+    pub language: bool,
+    pub status: bool,
+}
+impl Default for Compact {
+    fn default() -> Self {
+        Self { inset: 0, enabled: false, edge: Edge::Bottom, position: 100, time: true, date: true, battery: true, language: true, status: true }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarShadow {
+    pub x: i16,
+    pub y: i16,
+    pub opacity: u8,
+}
+impl BarShadow {
+    pub const RANGE: i16 = 24;
+}
+impl Default for BarShadow {
+    fn default() -> Self {
+        Self { x: 0, y: 6, opacity: 100 }
+    }
+}
+
+impl Bar {
+    pub fn position(&self, island: Island) -> u8 {
+        self.positions.get(&island).copied().unwrap_or(50).min(100)
+    }
+
+    /// There is always room for the islands in order, even on a smaller screen.
+    pub fn position_island(&mut self, island: Island, value: u8) {
+        let Some(at) = self.order.iter().position(|i| *i == island) else { return };
+        for (n, &i) in self.order.iter().enumerate() {
+            let old = self.position(i);
+            let v = if n < at {
+                old.min(value)
+            } else if n > at {
+                old.max(value)
+            } else {
+                value
+            };
+            self.positions.insert(i, v.min(100));
+        }
+    }
+
+    fn repair_positions(&mut self) {
+        if self.positions.is_empty() {
+            return;
+        }
+        // On reorder, the new occupants inherit their slots' spacing.
+        let mut v: Vec<_> = self.order.iter().map(|i| self.position(*i)).collect();
+        v.sort_unstable();
+        self.positions = self.order.iter().copied().zip(v).filter(|(_, x)| *x != 50).collect();
+    }
+}
+
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            input_language: true,
+            shadow: BarShadow::default(),
+            positions: BTreeMap::new(),
             all_screens: true,
             hide: Hide::Never,
+            hide_delay_ms: 400,
             reserve_space: true,
             magnify: true,
             labels: true,
@@ -295,6 +378,8 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            start_folders: vec![],
+            collapsed: [false; 3],
         }
     }
 }
@@ -364,6 +449,7 @@ impl Config {
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
         let mut c = Config {
+            compact: section(&t, "compact"),
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
@@ -386,6 +472,20 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.bar.repair_positions();
+        self.bar.hide_delay_ms = self.bar.hide_delay_ms.min(3000);
+        let shadow = &mut self.bar.shadow;
+        shadow.opacity = shadow.opacity.min(100);
+        shadow.x = shadow.x.clamp(-BarShadow::RANGE, BarShadow::RANGE);
+        shadow.y = shadow.y.clamp(-BarShadow::RANGE, BarShadow::RANGE);
+        self.compact.position = self.compact.position.min(100);
+        self.compact.inset = self.compact.inset.min(50);
+        let pins = self.bar.start_pins.as_deref().unwrap_or_default();
+        let mut assigned = std::collections::HashSet::new();
+        self.bar.start_folders.retain_mut(|f| {
+            f.retain(|id| pins.contains(id) && assigned.insert(id.clone()));
+            f.len() >= 2
+        });
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -411,12 +511,60 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn shadow_defaults_bounds_and_persistence() {
+        assert_eq!(Config::parse("[bar]").bar.shadow, BarShadow::default());
+        let cfg = Config::parse("[bar.shadow]\nx=-100\ny=99\nopacity=128");
+        assert_eq!(cfg.bar.shadow, BarShadow { x: -24, y: 24, opacity: 100 });
+        let custom = Config::parse("[bar.shadow]\nx=8\ny=-15\nopacity=0");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&custom).unwrap()).bar.shadow, BarShadow { x: 8, y: -15, opacity: 0 });
+    }
+    #[test]
+    fn compact_and_start_preferences_roundtrip() {
+        let mut cfg = Config::default();
+        cfg.compact.enabled = true;
+        cfg.compact.inset = 20;
+        cfg.compact.position = 14;
+        cfg.compact.time = false;
+        cfg.bar.start_pins = Some(vec!["a".into(), "b".into(), "c".into()]);
+        cfg.bar.start_folders = vec![vec!["a".into(), "b".into()]];
+        cfg.bar.collapsed = [true, false, true];
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
+        cfg.bar.start_pins.as_mut().unwrap().remove(0);
+        cfg.repair();
+        assert!(cfg.bar.start_folders.is_empty());
+        assert_eq!(cfg.bar.start_pins.unwrap(), ["b", "c"]);
+    }
+
+    #[test]
+    fn position_roundtrip_and_reorder() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\norder = ['status','pill','apps']");
+        assert!(c.bar.input_language);
+        c.bar.input_language = false;
+        c.bar.position_island(Status, 0);
+        c.bar.position_island(Apps, 100);
+        c.repair();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.order.reverse();
+        c.repair();
+        assert_eq!([Apps, Pill, Status].map(|i| c.bar.position(i)), [0, 50, 100]);
+        c.bar.position_island(Apps, 77);
+        assert_eq!([Apps, Pill, Status].map(|i| c.bar.position(i)), [77, 77, 100]);
+    }
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
+        c.general.language = Lang::Zh;
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn language_choices() {
+        for (code, lang) in [("auto", Lang::Auto), ("en", Lang::En), ("pl", Lang::Pl), ("zh", Lang::Zh), ("unknown", Lang::Auto)] {
+            assert_eq!(Config::parse(&format!("[general]\nlanguage = \"{code}\"")).general.language, lang);
+        }
     }
     #[test]
     fn one_bad_value_costs_one_value() {

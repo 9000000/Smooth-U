@@ -44,7 +44,7 @@ pub fn clean() {
 }
 
 /// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
+/// Smooth U itself never sees a password or a token.
 fn gh(args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
     out.status.success().then_some(out.stdout)
@@ -66,10 +66,10 @@ pub fn look(link: &Link) {
 }
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.
-pub fn fetch(link: &Link, r: Release, trial: bool) {
+pub fn fetch(link: &Link, r: Release) {
     let link = link.clone();
     thread("update", move || {
-        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
+        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r));
         link.send(Msg::Updated(done));
     });
 }
@@ -95,7 +95,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
-fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
+fn replace(exe: &Path, bytes: &[u8], r: &Release) -> Result<(), String> {
     let (new, old) = (new(exe), old(exe));
     let write = || {
         use std::io::Write;
@@ -104,7 +104,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         f.sync_all()
     };
     // A folder that belongs to administrators, for example.
-    write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    write().map_err(|e| format!("{} {e}", tr("Smooth U cannot change its own file:")))?;
     if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
@@ -112,9 +112,9 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     let _ = std::fs::remove_file(&old);
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    swapped.map_err(|e| format!("{} {e}", tr("Smooth U cannot change its own file:")))?;
     let mut c = Command::new(&old);
-    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
+    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]);
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
         let _ = std::fs::rename(exe, &new);
         let _ = std::fs::rename(&old, exe);
@@ -198,7 +198,7 @@ mod tests {
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
         let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
-        assert!(replace(&exe, b"not a program", &r, false).is_err());
+        assert!(replace(&exe, b"not a program", &r).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();

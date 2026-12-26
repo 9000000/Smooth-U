@@ -40,6 +40,8 @@ pub mod topic {
     pub const PRIVACY: u32 = 1 << 20;
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
+    pub const LANGUAGE: u32 = 1 << 25;
+    pub const ARRANGE: u32 = 1 << 24;
     pub const UPDATE: u32 = 1 << 23;
     pub const ALL: u32 = u32::MAX;
 }
@@ -48,7 +50,8 @@ pub mod topic {
 pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
-        What::Home => tr("Home").into(),
+        What::Home | What::Clock => tr("Home").into(),
+        What::Compact => tr("Compact status bar").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -62,6 +65,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
+        What::Menu(Menu::Language) => tr("Keyboard layout").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -73,7 +77,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Compact | What::Island(I::Status) => LANGUAGE | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -82,7 +86,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Home | What::Clock => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -92,8 +96,10 @@ pub fn topics(w: &What) -> u32 {
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
         What::Windows(_) | What::Carried(_) => APPS | ICONS,
+        What::Menu(Menu::Language) => VIEW | LANGUAGE,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Settings(Page::Bar) => ARRANGE | VIEW | EDIT | ICONS | UPDATE,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -109,9 +115,9 @@ pub fn key(st: &State, w: &What) -> String {
             p => format!("{p:?}"),
         },
         What::Island(i) => format!("{i:?}"),
-        What::Home => format!("home{:?}{}", st.tab, st.month),
+        What::Home | What::Clock => format!("home{:?}{}", st.tab, st.month),
         What::Clips => format!("clips{:?}", st.sort),
-        What::Start => format!("start{}", st.draft(Field::Search).is_empty()),
+        What::Start => format!("start{}{}", st.draft(Field::Search).is_empty(), crate::pins::open(st).is_some()),
         What::Update => format!("update{:?}", std::mem::discriminant(&st.update.stage)),
         w => format!("{w:?}"),
     }
@@ -120,8 +126,9 @@ pub fn key(st: &State, w: &What) -> String {
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
+        What::Compact => bar::compact_size(st, sh, ctx),
         What::Island(i) => bar::size(st, sh, ctx, *i),
-        What::Home => home::size(st, ctx),
+        What::Home | What::Clock => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -150,7 +157,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Compact | What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -161,8 +168,9 @@ pub fn radius(w: &What, h: f32) -> f32 {
 
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
+        What::Compact => bar::compact(ui),
         What::Island(i) => bar::draw(ui, *i),
-        What::Home => home::draw(ui),
+        What::Home | What::Clock => home::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -188,7 +196,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
-        What::Home => home::body(ui),
+        What::Home | What::Clock => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),

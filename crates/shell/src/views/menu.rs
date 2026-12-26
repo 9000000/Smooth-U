@@ -64,11 +64,15 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::Folder(id) => vec![i(g::APPS, tr("Ungroup folder"), Act::Ungroup(id.clone()))],
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
+            if st.cfg.bar.start_folders.iter().any(|f| f.contains(id)) {
+                v.push(i(g::FOLDER, tr("Remove from folder"), Act::Extract(id.clone())));
+            }
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             if !gone.is_empty() {
                 v.push(None);
@@ -84,10 +88,19 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
         }
+        Menu::Language => {
+            let mut v = vec![i(QUESTION, tr("Keyboard layout"), Act::None)];
+            for k in &st.input.choices {
+                let glyph = if k.key == st.input.active.key { g::CHECK } else { g::KEYBOARD };
+                v.push(i(glyph, &k.label, Act::ChooseKeyboard(k.key)));
+            }
+            v.extend([None, i(g::SETTINGS, tr("Language and keyboard settings"), Act::Url("ms-settings:regionlanguage".into()))]);
+            v
+        }
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Smooth U"), Act::Open(What::Update)), None];
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),

@@ -37,6 +37,11 @@ pub fn px(r: Rect, k: f32) -> Rect {
     rect(x, y, (r.right() * k).round() - x, (r.bottom() * k).round() - y)
 }
 
+/// Match Direct2D fills exactly at fractional DPI. Only backing textures need integer bounds.
+fn feedback_bounds(r: Rect, k: f32) -> Rect {
+    rect(r.x * k, r.y * k, r.w * k, r.h * k)
+}
+
 /// One of the clickable places of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -128,7 +133,7 @@ impl Body {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                self.ring.as_ref().unwrap().go(feedback_bounds(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -233,6 +238,7 @@ pub struct Page {
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
+    settings: bool,
     turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
@@ -261,6 +267,7 @@ impl Page {
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
+            settings: false,
             turned: false,
             held: None,
             out: Out::default(),
@@ -276,6 +283,7 @@ impl Page {
     /// `at`: the glass' target in units of the interface.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect) -> Result<()> {
         let k = cx.scale;
+        self.settings = matches!(w, What::Settings(_));
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
@@ -332,7 +340,7 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                self.ring.as_ref().unwrap().go(feedback_bounds(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -549,12 +557,12 @@ impl Page {
             Place::Chrome(_) => self.hover.as_ref(),
             Place::Body(_) => self.body.as_ref().map(|b| &b.hover),
         };
-        if let Some(f) = frame {
+        if let Some(f) = frame.filter(|_| !self.settings) {
             let (by, on) = if at.is_some() { (2.0 * k, cx.motion.feedback()) } else { (0.0, cx.motion.bounce()) };
             f.squeeze(by, on)?;
         }
         let time = cx.motion.bloom();
-        let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.r, s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
+        let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.highlight.unwrap_or(s.r), s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
         let c = cx.st.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
@@ -562,7 +570,7 @@ impl Page {
             (Place::Body(_), Some(b)) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
             _ => (self.root.clone(), self.chrome.visual.cast()?, x, y),
         };
-        let v = play::bloom(cx.gfx, px(r, k), q * k, (x * k, y * k), light, time)?;
+        let v = play::bloom(cx.gfx, feedback_bounds(r, k), q * k, (x * k, y * k), light, time)?;
         host.Children()?.InsertAbove(&v, &above)?;
         self.gone.push((host, v.cast()?, Instant::now() + time));
         Ok(())
@@ -604,6 +612,10 @@ impl Page {
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
     }
     /// All places in reading order: what is above the scrolled part, the part itself, the rest.
+    pub fn body_origin(&self) -> Option<(f32, f32, Rect)> {
+        let b = self.body.as_ref()?;
+        Some((b.area.x, b.area.y - b.scroll, b.area))
+    }
     pub fn order(&self) -> Vec<Place> {
         let chrome = (0..self.out.spots.len()).map(Place::Chrome);
         let Some(b) = &self.body else { return chrome.collect() };
@@ -628,8 +640,8 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
-        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
-        let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
+        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.highlight.unwrap_or(s.r), s.glow?))));
+        let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback().filter(|_| !self.settings));
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {
             spring.filter(|_| {
@@ -645,13 +657,13 @@ impl Page {
                     self.hover = Some(f);
                 }
                 let f = self.hover.as_ref().unwrap();
-                let r = px(r, k);
+                let r = feedback_bounds(r, k);
                 f.go(r, q * k, near(f, r), time)?;
                 done[0] = true;
             }
             Some((Place::Body(_), r, q)) => {
                 if let Some(b) = &self.body {
-                    let r = px(r, k);
+                    let r = feedback_bounds(r, k);
                     b.hover.go(r, q * k, near(&b.hover, r), time)?;
                     done[1] = true;
                 }
@@ -675,7 +687,7 @@ impl Page {
         if let Some(f) = self.body.as_ref().and_then(|b| b.focus.as_ref()) {
             f.hide(Duration::ZERO)?;
         }
-        let Some((p, r, q)) = p.and_then(|p| self.spot(p).map(|s| (p, s.r, s.glow.unwrap_or(10.0)))) else { return Ok(()) };
+        let Some((p, r, q)) = p.and_then(|p| self.spot(p).map(|s| (p, s.highlight.unwrap_or(s.r), s.glow.unwrap_or(10.0)))) else { return Ok(()) };
         let k = cx.scale;
         let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), cx.st.pal.text);
         match p {
@@ -685,7 +697,7 @@ impl Page {
                     self.root.Children()?.InsertAtTop(&f.visual)?;
                     self.focus = Some(f);
                 }
-                self.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)
+                self.focus.as_ref().unwrap().go(feedback_bounds(r, k), q * k, None, Duration::ZERO)
             }
             Place::Body(_) => {
                 let Some(b) = &mut self.body else { return Ok(()) };
@@ -694,7 +706,7 @@ impl Page {
                     b.scroller.Children()?.InsertAtTop(&f.visual)?;
                     b.focus = Some(f);
                 }
-                b.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)?;
+                b.focus.as_ref().unwrap().go(feedback_bounds(r, k), q * k, None, Duration::ZERO)?;
                 b.show(cx, w, r)
             }
         }
@@ -714,6 +726,19 @@ impl Page {
             Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
             None => Ok(false),
         }
+    }
+
+    fn enter(&self, glass: &Glass, motion: Motion) -> Result<()> {
+        let into = motion.content_in();
+        if !into.is_zero() {
+            let (ax, ay) = glass.anchor();
+            for v in [&self.root, &self.above] {
+                fade(v, Some(0.0), 1.0, into, motion.content_out().mul_f32(0.5))?;
+                v.SetCenterPoint(Vector3 { X: self.size.w * ax, Y: self.size.h * ay, Z: 0.0 })?;
+                zoom(v, Some(0.95), 1.0, into * 3)?;
+            }
+        }
+        Ok(())
     }
 
     fn leave(&self, time: Duration) -> Result<()> {
@@ -760,6 +785,18 @@ impl Surface {
         s.page.paint(cx, &s.glass, what, r)?;
         Ok(s)
     }
+    /// Start borrows the shape of the apps island without replacing its page.
+    pub fn expand_from(&self, cx: &Cx, origin: Shape) -> Result<()> {
+        self.glass.show()?;
+        self.glass.root.SetCenterPoint(Vector3 { X: origin.rect.cx(), Y: origin.rect.cy(), Z: 0.0 })?;
+        if let Some(spring) = cx.motion.panel() {
+            self.glass.move_to(origin, None)?;
+            self.glass.move_to(self.shape(cx, self.rect), Some(spring))?;
+            self.page.enter(&self.glass, cx.motion)?;
+        }
+        Ok(())
+    }
+
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
     }
@@ -785,16 +822,8 @@ impl Surface {
                 next.ring = Some(f);
             }
             next.paint(cx, &self.glass, what, r)?;
-            let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
-            if !into.is_zero() {
-                let (ax, ay) = self.glass.anchor();
-                for v in [&next.root, &next.above] {
-                    fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
-                    // It opens up together with the glass.
-                    v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
-                    zoom(v, Some(0.95), 1.0, into * 3)?;
-                }
-            }
+            let out = cx.motion.content_out();
+            next.enter(&self.glass, cx.motion)?;
             let was = std::mem::replace(&mut self.page, next);
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));

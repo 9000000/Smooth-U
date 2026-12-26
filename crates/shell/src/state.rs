@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Island(Island),
+    Clock,
+    Compact,
     Home,
     Start,
     Code,
@@ -58,6 +60,8 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Folder(String),
+    Language,
     App(String),
     StartApp(String),
     /// Asks first: many uninstallers do not.
@@ -117,6 +121,13 @@ pub enum Field {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Slide {
+    HideDelay,
+    ShadowX,
+    ShadowY,
+    ShadowOpacity,
+    CompactInset,
+    Compact,
+    Position(Island, BTreeMap<Island, u8>),
     Volume,
     Brightness(isize),
     App(String),
@@ -139,6 +150,14 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Fold(usize),
+    Folder(String),
+    Extract(String),
+    Ungroup(String),
+    ChooseKeyboard(os::language::Key),
+    ToggleInputMode,
+    SelectIsland(Island),
+    MoveIsland(isize),
     None,
     Open(What),
     Toggle(What),
@@ -146,6 +165,7 @@ pub enum Act {
     App(String),
     Windows(String),
     Launch(String),
+    EmptyRecycleBin,
     Admin(String),
     NewWindow(String),
     Pin(String),
@@ -209,7 +229,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     Set(Change),
-    Autostart(bool),
+    Autostart(crate::install::Startup),
     ClaudeSetup,
     /// Ask for a new version now.
     LookForUpdate,
@@ -330,6 +350,10 @@ pub enum Pill {
 }
 
 pub struct State {
+    pub folder: Option<String>,
+    pub pin_drag: Option<crate::pins::Drag>,
+    pub input: os::language::Status,
+    pub preview: crate::arrange::Preview,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
@@ -411,7 +435,7 @@ pub struct State {
     pub switch: Vec<isize>,
     pub monitor: isize,
     pub claude_ready: bool,
-    pub autostart: bool,
+    pub autostart: crate::install::Startup,
 }
 
 impl State {
@@ -419,6 +443,10 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
+            folder: None,
+            pin_drag: None,
+            input: Default::default(),
+            preview: Default::default(),
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
@@ -487,7 +515,7 @@ impl State {
             switch: vec![],
             monitor: 0,
             claude_ready: false,
-            autostart: false,
+            autostart: crate::install::Startup::Off,
         }
     }
     pub fn today(&self) -> Date {
@@ -615,7 +643,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: smooth_core::config::Lang::En });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {

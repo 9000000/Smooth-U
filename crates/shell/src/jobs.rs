@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    Language(os::language::Event),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Levels([f32; os::audio::BANDS]),
@@ -41,6 +42,7 @@ pub enum Msg {
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
+    BinError(String),
     Apps(Vec<os::apps::App>),
     Pins(Vec<String>),
     Name(String, String),
@@ -220,6 +222,20 @@ pub fn apps(link: &Link) {
         link.send(Msg::Apps(v));
     });
 }
+/// Leave confirmation, progress and cancellation to Windows.
+pub fn empty_bin(link: &Link) {
+    let link = link.clone();
+    thread("empty-bin", move || {
+        use windows::Win32::Foundation::ERROR_CANCELLED;
+        use windows::Win32::UI::Shell::SHEmptyRecycleBinW;
+        if let Err(e) = unsafe { SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), 0) } {
+            if e.code() != ERROR_CANCELLED.to_hresult() && e.code() != windows::Win32::Foundation::E_ABORT {
+                link.send(Msg::BinError(e.message()));
+            }
+        }
+    });
+}
+
 /// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the
 /// work, so what counts is the list of Windows. After ten minutes nobody waits any more.
 pub fn uninstall(link: &Link, a: os::apps::App) {
@@ -286,7 +302,11 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
+    let lang = match smooth_core::i18n::language() {
+        smooth_core::config::Lang::Pl => "pl",
+        smooth_core::config::Lang::Zh => "zh",
+        _ => "en",
+    };
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));

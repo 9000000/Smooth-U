@@ -1,0 +1,25 @@
+# Smooth U for Windows 11
+
+[Download](https://github.com/Walifun/Smooth-U/releases/latest) · [中文](../README.md) · [Build instructions](../CONTRIBUTING.md)
+
+Smooth U is an independent fork of [Smooth](https://github.com/fursonek/smooth/tree/bb7839b2af36fa1b388bcac12f394ab8915d536e), modified by Walifun on December 25–26, 2026. It supports English, Polish and Simplified Chinese.
+
+![Smooth U bar](images/u-bar.png)
+
+## Getting started
+
+Extract **Smooth-U-x64.zip** and run **Smooth U.exe** on Windows 11 x64. Quit any older copy first. Use the setup screens to choose which taskbar and shortcuts to use. Launch the program again to open settings. Right-click the clock to quit. If the taskbar stays hidden after a crash, run `& '.\Smooth U.exe' --restore` in PowerShell from the extracted folder.
+
+## Changes from Smooth 0.4.0
+
+- Start expands from the apps bar and leaves window buttons accessible. Reorder pins by dragging between icons, or drop onto an icon to create a folder. Collapse sections independently. With only pins expanded, up to 30 slots fit before scrolling on sufficiently tall screens.
+- Right-click the Windows Recycle Bin in Start to empty it with the system confirmation dialog.
+- Drag bar components in settings, tune their horizontal positions and adjust shadow offsets and opacity. The compact status bar has independent placement and display options. Its nearby screen edge ignores accidental reveals.
+- Set the auto-hide delay from 0 to 3000 ms. Choose a keyboard layout beside the clock.
+- Choose standard startup or fast sign-in. Fast mode uses a current-user scheduled task and temporarily raises process priority while starting.
+
+## Data and updates
+
+Settings live in `%LOCALAPPDATA%\Smooth U`. To migrate, disable startup in the old copy, quit both, back up both folders and copy only the old `config.toml` from `%LOCALAPPDATA%\Smooth`. Then set startup in Smooth U. Keep private data out of bug reports.
+
+Updates use this fork's releases. Disable checks in Settings → About. Binaries are unsigned. The complete source is available from the matching release tag under [GPL-3.0-only](../LICENSE). Original component licenses remain in their respective directories.

@@ -93,6 +93,7 @@ pub struct Glass {
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     shadow: SpriteVisual,
+    shadow_tuning: Cell<Option<(f32, f32, f32)>>,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -171,6 +172,7 @@ impl Glass {
             backdrop,
             tint,
             shadow,
+            shadow_tuning: Cell::new(None),
             rim,
             content,
             above,
@@ -199,6 +201,18 @@ impl Glass {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         Ok(x)
+    }
+
+    /// Adjust the shadow without rebuilding the nine-grid brush or changing hit testing.
+    pub fn set_shadow(&self, x: f32, y: f32, opacity: f32) -> Result<()> {
+        let next = Some((x, y, opacity));
+        if self.shadow_tuning.get() != next {
+            self.props.InsertScalar(h!("shadowX"), x)?;
+            self.props.InsertScalar(h!("shadowY"), y)?;
+            self.shadow.SetOpacity(opacity.clamp(0.0, 1.0))?;
+            self.shadow_tuning.set(next);
+        }
+        Ok(())
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
@@ -252,7 +266,10 @@ impl Glass {
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        if self.shadow_tuning.get().is_none() {
+            self.set_shadow(0.0, (r * 0.18).round(), 1.0)?;
+        }
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r} + g.shadowX, g.py - g.h * g.ay - {r} + g.shadowY, 0)")))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 

@@ -27,15 +27,38 @@ pub struct At {
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
+        let target = self.input_target;
         if at.slot == Slot::Menu {
             self.close_menu();
         }
         match a {
+            Act::ChooseKeyboard(key) => {
+                if let Some(window) = target {
+                    let _ = self.to.language.send(smooth_platform::language::Cmd::Choose(window, key));
+                }
+            }
+            Act::ToggleInputMode => {
+                let _ = self.to.language.send(smooth_platform::language::Cmd::Toggle(wins::foreground()));
+            }
+            Act::Fold(n) => {
+                if n == 0 {
+                    self.st.folder = None;
+                }
+                self.set(|c| c.bar.collapsed[n] ^= true);
+            }
+            Act::Folder(id) => {
+                self.st.folder = if self.st.folder.as_ref() == Some(&id) { None } else { Some(id) };
+                self.dirty |= topic::VIEW;
+            }
+            Act::Extract(id) => self.edit_folder(&id, false),
+            Act::Ungroup(id) => self.edit_folder(&id, true),
+            Act::SelectIsland(i) => self.select_island(i),
+            Act::MoveIsland(step) => self.move_selected(step),
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(p) != Some(i))) {
-                    self.close(false);
+                    self.close(m == Menu::Language);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
             }
@@ -49,7 +72,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = matches!(w, What::Widget(smooth_core::config::Island::Apps)).then_some(at.from);
+                    let from = matches!(w, What::Start | What::Widget(smooth_core::config::Island::Apps)).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -58,6 +81,10 @@ impl App {
             Act::App(id) => self.app(&id),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
+            Act::EmptyRecycleBin => {
+                self.close(false);
+                jobs::empty_bin(&self.link);
+            }
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
             Act::Pin(id) => {
@@ -355,8 +382,8 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
-            Act::Autostart(on) => {
-                if let Err(e) = crate::install::set_autostart(on) {
+            Act::Autostart(mode) => {
+                if let Err(e) = crate::install::set_autostart(mode) {
                     self.say(tr("That did not work"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
@@ -375,7 +402,7 @@ impl App {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
+                    crate::update::fetch(&self.link, r);
                 }
             }
             Act::ColorPicker => {

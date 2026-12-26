@@ -1,7 +1,22 @@
-# Changes
+# Smooth U 更新日志
 
-What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+## 0.5.0
+
+### Smooth U 首个公开版本
+
+基于 fursonek/smooth 0.4.0（bb7839b）独立维护，适用于 Windows 11 x64。解压 Smooth-U-x64.zip 后运行 Smooth U.exe，或直接下载 Smooth-U.exe。两个文件中的程序相同，均未签名。请先退出旧版，避免同时接管任务栏。
+
+### 新增与改进
+
+- 新增简体中文界面、中文日期、计时和日程输入。
+- 开始菜单从应用栏展开，保留窗口按钮。固定应用支持拖动排序、文件夹、栏目折叠和最多五行预览。回收站右键菜单可调用系统清空确认。
+- 时钟栏支持切换键盘布局和部分输入法模式。时钟面板从状态栏展开。
+- 悬浮栏支持调整顺序、水平位置、阴影和隐藏延迟。隐藏时可显示独立的精简状态栏，附近屏幕边缘设有防误触区。
+- 统一常规栏高度和设置卡片高亮，新增高优先登录自启。
+
+### 升级提示
+
+Smooth U 使用单独的数据目录和更新渠道。迁移前请先关闭旧版自启，备份设置并退出旧版。详见[中文使用指南](https://github.com/Walifun/Smooth-U/blob/v0.5.0/docs/zh-CN.md)。本版本依据 [GPL-3.0](https://github.com/Walifun/Smooth-U/blob/v0.5.0/LICENSE) 发布，可下载下方 Source code 获取对应源码。
 
 ## 0.4.0
 

@@ -64,7 +64,12 @@ pub fn draw(ui: &mut Ui, step: u8) {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
                 }),
-                (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
+                (
+                    tr("Start with Windows"),
+                    tr("Be there right after signing in"),
+                    st.autostart != crate::install::Startup::Off,
+                    Act::Autostart(if st.autostart == crate::install::Startup::Off { crate::install::Startup::Normal } else { crate::install::Startup::Off }),
+                ),
             ];
             for (t, s, on, act) in rows {
                 let r = a.cut_top(60.0).inset(0.0, 4.0);
@@ -72,7 +77,9 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 let q = r.inset(16.0, 0.0);
                 ui.text(t, rect(q.x, q.y + 7.0, q.w - 60.0, 20.0), 13.5, 600, c.text);
                 ui.text(s, rect(q.x, q.y + 27.0, q.w - 60.0, 18.0), 12.0, 400, c.dim);
-                ui.toggle(q, on, t, act);
+                let spot = ui.toggle(q, on, t, act);
+                spot.r = r;
+                spot.glow = Some(16.0);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
             ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);

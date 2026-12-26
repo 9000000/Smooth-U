@@ -86,6 +86,83 @@ struct List<'u, 'a, 'p> {
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
+    fn arrange(&mut self) {
+        let mut a = self.a.cut_top(116.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let ui = &mut self.ui;
+        let c = ui.c;
+        let order = &ui.st.cfg.bar.order;
+        let preview = &ui.st.preview;
+        let selected = preview.selected(order);
+        ui.p.fill(a, 16.0, c.card);
+        a = a.inset(10.0, 8.0);
+        let strip = a.cut_top(54.0);
+        let pitch = strip.w / order.len().max(1) as f32;
+        let mut positions = preview.positions(order);
+        let index = positions.iter().position(|p| p.0 == selected).unwrap_or(0);
+        if preview.dragging() {
+            let target = rect(strip.x + pitch * index as f32, strip.y, pitch, strip.h).inset(3.0, 2.0);
+            ui.p.fill(target, 12.0, c.accent.alpha(0.12));
+            positions.sort_by_key(|p| p.0 == selected);
+        }
+        for (island, x) in positions {
+            let glyph = match island {
+                Island::Status => g::CLOCK,
+                Island::Pill => g::HOME,
+                Island::Apps => g::APPS,
+                Island::Cpu => g::CPU,
+                Island::Memory => g::MEMORY,
+                Island::Network => g::NETWORK,
+                Island::Disk => g::DISK,
+                Island::Ai => g::BOLT,
+                Island::Github => g::CODE,
+                Island::ScreenTime => g::TIMER,
+                Island::Wallpaper => g::PICTURE,
+            };
+            let name = island_name(island);
+            let caption = if island == Island::Status && pitch < 95.0 { tr("Clock") } else { name };
+            let on = island == selected;
+            let r = rect(strip.x + x * pitch, strip.y, pitch, strip.h);
+            let tile = r.inset(3.0, if on && preview.dragging() { 0.0 } else { 2.0 });
+            ui.p.fill(tile, 12.0, if on { c.accent } else { c.track });
+            let col = if on { c.on_accent } else { c.text };
+            let width = ui.p.measure(caption, 12.0, 600);
+            if width + 36.0 < tile.w {
+                let mut content = tile.center(24.0 + width, tile.h);
+                ui.p.icon(glyph, content.cut_left(16.0), 15.0, col);
+                content.cut_left(7.0);
+                ui.text(caption, content, 12.0, 600, col);
+            } else if width + 6.0 < tile.w {
+                let mut content = tile.inset(0.0, 5.0);
+                ui.p.icon(glyph, content.cut_top(20.0), 15.0, col);
+                ui.center(caption, content, 12.0, 600, col);
+            } else {
+                ui.p.icon(glyph, tile, 17.0, col);
+            }
+            let spot = ui.spot(r, name, 12.0, Act::SelectIsland(island));
+            spot.highlight = Some(tile);
+            spot.role = Role::Radio(on);
+            spot.tip = Some(name.into());
+        }
+        a.cut_top(6.0);
+        let right = a.cut_right(34.0).center(30.0, 30.0);
+        let left = a.cut_right(34.0).center(30.0, 30.0);
+        for (r, glyph, name, step, enabled) in [(left, g::LEFT, tr("Move left"), -1, index > 0), (right, g::RIGHT, tr("Move right"), 1, index + 1 < order.len())] {
+            if enabled {
+                ui.p.fill(r, 12.0, c.track);
+                ui.icon_button(r, glyph, name, Act::MoveIsland(step)).tip = Some(name.into());
+            } else {
+                ui.p.icon(glyph, r, 15.0, c.faint);
+            }
+        }
+        a.cut_left(6.0);
+        let status = format!("{}   {}/{}", island_name(selected), index + 1, order.len());
+        let width = ui.p.measure(&status, 12.5, 600) + 10.0;
+        ui.right(&status, a.cut_right(width), 12.5, 600, c.text);
+        ui.text(tr("Drag to reorder or select and use the arrows."), a, 12.0, 400, c.dim);
+    }
     fn section(&mut self, s: &str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
@@ -95,12 +172,16 @@ impl List<'_, '_, '_> {
     }
     /// The frame of one setting, with a control of width `ctl`; returns the place for it.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        self.card_row(title, sub, ctl).map(|(_, content)| content)
+    }
+    const RADIUS: f32 = 14.0;
+    fn card_row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<(Rect, Rect)> {
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, 14.0, c.card);
+        self.ui.p.fill(r, Self::RADIUS, c.card);
         let q = r.inset(16.0, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -109,19 +190,25 @@ impl List<'_, '_, '_> {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
             self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
         }
-        Some(q)
+        Some((r, q))
     }
     fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
     }
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
-        if let Some(q) = self.row(title, sub, 44.0) {
-            self.ui.toggle(q, on, title, act);
+        if let Some((card, q)) = self.card_row(title, sub, 44.0) {
+            let spot = self.ui.toggle(q, on, title, act);
+            spot.r = card;
+            spot.glow = Some(Self::RADIUS);
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 32.0) * 0.62);
+        // Four language names can take more than 62% of a row. Leave room for
+        // the measured title on single-line rows and keep subtitles readable.
+        let available = self.a.w - 32.0;
+        let max = if sub.is_empty() { available - self.ui.p.measure(title, 13.5, 400) - 18.0 } else { available * 0.62 };
+        let w = (w * items.len() as f32).min(max.max(0.0));
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
@@ -184,13 +271,24 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl, "简体中文" => Lang::Zh));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
-            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
+            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
-            l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
+            use crate::install::Startup;
+            let width = 252.0;
+            let title = tr("Start with Windows");
+            if let Some(q) = l.row(title, tr("Fast starts at sign-in without a delay"), width) {
+                let options = [(tr("No startup"), Startup::Off), (tr("Standard startup"), Startup::Normal), (tr("Fast startup"), Startup::Fast)];
+                let items = options.map(|(label, mode)| (label.to_string(), st.autostart == mode, Act::Autostart(mode)));
+                let from = l.ui.out.spots.len();
+                l.ui.segments(rect(q.right() - width, q.cy() - 17.0, width, 34.0), &items);
+                for spot in &mut l.ui.out.spots[from..] {
+                    spot.detail = title.into();
+                }
+            }
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
@@ -206,6 +304,8 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            shadow_controls(l);
+            l.section(tr("Colour and typeface"));
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
@@ -218,6 +318,21 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            l.section(tr("Island order"));
+            l.arrange();
+            let selected = st.preview.selected(&cfg.bar.order);
+            let percent = cfg.bar.position(selected);
+            let title = format!("{}  ·  {}   {}%", island_name(selected), tr("Horizontal position"), percent);
+            let reset = tr("Reset spacing");
+            let width = l.ui.p.measure(reset, 13.0, 600) + 28.0;
+            let slider = (l.a.w - width - l.ui.p.measure(&title, 13.5, 400) - 72.0).clamp(80.0, 226.0);
+            if let Some(mut q) = l.row(&title, "", slider + width + 12.0) {
+                let button = q.cut_right(width).center(width, 32.0);
+                l.ui.button(button, None, reset, Kind::Normal, Act::Set(Rc::new(|c| c.bar.positions.clear())));
+                q.cut_right(12.0);
+                l.ui.slider(q.cut_right(slider).center(slider, 28.0), percent as f32 / 100.0, None, tr("Horizontal position"), Slide::Position(selected, cfg.bar.positions.clone()));
+            }
+            l.toggle(tr("Show input language"), tr("Click the language beside the clock to switch keyboards"), cfg.bar.input_language, |c| c.bar.input_language ^= true);
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
@@ -231,8 +346,34 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            if cfg.bar.hide != Hide::Never {
+                let ms = cfg.bar.hide_delay_ms;
+                if let Some(mut q) = l.row(tr("Hide delay"), tr("Wait after the pointer leaves the bar"), 266.0) {
+                    l.ui.right(&tr("{} ms").replace("{}", &ms.to_string()), q.cut_right(76.0), 12.5, 600, l.ui.c.text);
+                    l.ui.slider(q.cut_right(190.0).center(190.0, 28.0), ms as f32 / 3000.0, None, tr("Hide delay"), Slide::HideDelay);
+                }
+                let m = &cfg.compact;
+                l.section(tr("Compact status bar"));
+                l.toggle(tr("Show when the bar hides"), tr("Hidden during full-screen video and games"), m.enabled, |c| c.compact.enabled ^= true);
+                if m.enabled {
+                    l.pick(tr("Compact bar edge"), "", picks!(m.edge,compact.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+                    if let Some(q) = l.row(&format!("{}   {}%", tr("Horizontal position"), m.position), "", 232.0) {
+                        l.ui.slider(rect(q.right() - 226.0, q.cy() - 14.0, 226.0, 28.0), m.position as f32 / 100.0, None, tr("Compact bar position"), Slide::Compact);
+                    }
+                    if let Some(q) = l.row(&format!("{}   {}%", tr("Distance from edge"), m.inset), "", 232.0) {
+                        l.ui.slider(rect(q.right() - 226.0, q.cy() - 14.0, 226.0, 28.0), m.inset as f32 / 50.0, None, tr("Distance from edge"), Slide::CompactInset);
+                    }
+                    l.toggle(tr("Show time"), "", m.time, |c| c.compact.time ^= true);
+                    l.toggle(tr("Show date"), "", m.date, |c| c.compact.date ^= true);
+                    l.toggle(tr("Battery level"), "", m.battery, |c| c.compact.battery ^= true);
+                    l.toggle(tr("Input language"), "", m.language, |c| c.compact.language ^= true);
+                    l.toggle(tr("Network and volume"), "", m.status, |c| c.compact.status ^= true);
+                    if !m.time && !m.date && !m.status && !m.language && (!m.battery || st.battery.is_none()) {
+                        l.note(tr("The time is shown when no other item is available."));
+                    }
+                }
+            }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
@@ -274,7 +415,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; "4 s" => 4, "6 s" => 6, "10 s" => 10, "20 s" => 20));
+            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
@@ -329,7 +470,11 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
+                    let sub = format!(
+                        "{} {}",
+                        tr("Found:"),
+                        plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], "{} 个有额度的账户")
+                    );
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -346,7 +491,7 @@ fn rows(l: &mut List, p: Page) {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]),
+                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"], "{} 个有额度的账户"),
                     None => String::new(),
                 };
                 let gone = s.clone();
@@ -425,7 +570,7 @@ fn rows(l: &mut List, p: Page) {
             let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                (_, Some(r)) => l.button(&title, &tr("Smooth U {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                 (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
@@ -440,6 +585,47 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+fn shadow_controls(l: &mut List) {
+    let st = l.ui.st;
+    let shadow = st.cfg.bar.shadow;
+    l.section(tr("Bar shadow"));
+    let mut head = l.a.cut_top(78.0).inset(0.0, 3.0);
+    if !l.dry {
+        let ui = &mut l.ui;
+        let c = ui.c;
+        ui.p.fill(head, 14.0, c.card);
+        head = head.inset(16.0, 0.0);
+        let reset = tr("Reset shadow");
+        let w = ui.p.measure(reset, 13.0, 600) + 30.0;
+        ui.button(head.cut_right(w).center(w, 32.0), None, reset, Kind::Normal, Act::Set(Rc::new(|c| c.bar.shadow = Default::default())));
+        let r = head.cut_left(166.0).center(100.0, 30.0);
+        let preview = r.offset(shadow.x as f32 * 0.5, shadow.y as f32 * 0.5);
+        for i in (0..=10).rev() {
+            let g = i as f32;
+            let alpha = (if c.dark { 0.082 } else { 0.047 }) * (1.0 - g / 11.0) * shadow.opacity as f32 / 100.0;
+            ui.p.fill(preview.inset(-g, -g), 15.0 + g, smooth_core::color::Color::BLACK.alpha(alpha));
+        }
+        ui.p.fill(r, 15.0, c.solid);
+        ui.p.stroke(r, 15.0, 1.0, c.rim);
+        let mut q = r.inset(13.0, 0.0);
+        ui.p.icon(g::CLOCK, q.cut_left(18.0), 14.0, c.text);
+        ui.center(&st.clock(minutes(st.now)), q, 12.0, 600, c.text);
+        ui.text(tr("Set opacity to 0% to hide the shadow"), head.inset(6.0, 0.0), 12.0, 400, c.dim);
+    }
+    let pct = |v: i16| (v as f32 / BarShadow::RANGE as f32 + 1.0) / 2.0;
+    for (label, detail, value, slide) in [
+        (tr("Horizontal offset"), shadow.x.to_string(), pct(shadow.x), Slide::ShadowX),
+        (tr("Vertical offset"), shadow.y.to_string(), pct(shadow.y), Slide::ShadowY),
+        (tr("Shadow opacity"), format!("{}%", shadow.opacity), shadow.opacity as f32 / 100.0, Slide::ShadowOpacity),
+    ] {
+        if let Some(mut q) = l.row(label, "", 320.0) {
+            l.ui.right(&detail, q.cut_right(56.0), 13.0, 600, l.ui.c.text);
+            let r = q.cut_right(264.0).center(264.0, 28.0);
+            l.ui.slider(r, value, None, label, slide);
+        }
+    }
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
