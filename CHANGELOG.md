@@ -1,5 +1,23 @@
 # Smooth U 更新日志
 
+## 0.5.1
+
+### 同步 [Smooth v0.5.0](https://github.com/fursonek/smooth/releases/tag/v0.5.0)
+
+- 在快捷设置中固定托盘图标，展开音量旁的箭头即可分别调节各应用音量。播放器窗口预览支持上一首、播放或暂停、下一首。
+- 在「设置 → 悬浮栏」选择各屏幕显示哪些应用、浮动面板、16–32 像素的应用图标和中键关闭应用。中键关闭默认关闭，开启后会关闭该应用的所有窗口。
+- 支持磁盘活动率、跟随 Windows 强调色和 HDR 屏幕亮度调节。
+- 改进跨盘索引搜索、应用列表刷新、通知跳转、游戏识别、设置滚动位置、托盘图标清晰度和 Windows 10 的兼容处理。
+- 修复任务栏进度导致的应用崩溃、托盘菜单遮挡、浏览器多配置、无边框窗口、屏幕覆盖层、Alt+Tab、多屏切换和亮度目标问题。修复日历时区、工作日和持续时间解析、计时器小数、截图重复动画与取色预览问题。
+
+### Smooth U 兼容改动
+
+新增选项已翻译为简体中文。保留居中开始菜单、拖动收纳、栏目折叠、输入法、精简状态栏、悬浮栏位置与阴影、隐藏延迟和高优先自启。启用浮动面板后，从精简栏打开的时钟和快捷设置跟随精简栏位置。
+
+### 升级
+
+请退出旧版后解压 Smooth-U-x64.zip，使用其中的 Smooth U.exe 替换同名程序。原有 Smooth U 设置会继续使用。单文件 Smooth-U.exe 与压缩包内的程序相同，均未签名。感谢 fursonek 和所有上游贡献者，完整列表见[上游发布说明](https://github.com/fursonek/smooth/releases/tag/v0.5.0)。源码按 GPL-3.0 发布。
+
 ## 0.5.0
 
 ### Smooth U 首个公开版本
@@ -17,6 +35,75 @@
 ### 升级提示
 
 Smooth U 使用单独的数据目录和更新渠道。迁移前请先关闭旧版自启，备份设置并退出旧版。详见[中文使用指南](https://github.com/Walifun/Smooth-U/blob/v0.5.0/docs/zh-CN.md)。本版本依据 [GPL-3.0](https://github.com/Walifun/Smooth-U/blob/v0.5.0/LICENSE) 发布，可下载下方 Source code 获取对应源码。
+
+## Upstream Smooth 0.5.0
+
+### New
+
+- Icons of programs in the background can be pinned to the bar. Choose "Pin icons" in quick settings, or go to Settings → Bar → Tray
+  icons.
+- With a bar on every screen, each can show only the apps that have a window there. It is "Open apps" under Settings → Bar.
+- Panels can float beside the bar, so nothing on it moves when they open. Turn on "Floating panels" under Settings → Bar.
+- The preview of a player has buttons for previous, pause and next, and they reach that player and no other.
+- The volume of each app is one click away: the arrow next to the volume in quick settings.
+- The size of the app icons on the bar can be chosen, from 16 to 32 pixels.
+- A middle click can close an app instead of opening a new window. There is a switch for it under Settings → Bar.
+- The disk island can show how busy the disk is instead of the free space.
+- The accent can be the one of Windows. That also follows programs with moving wallpapers when they set it.
+- The brightness of a screen that shows HDR can be changed.
+
+### Better
+
+- Search finds files on all disks when Windows is set to index them.
+- New programs show up in Start within seconds, and uninstalled ones leave it.
+- A click on a notification opens what it is about when the program says where that is.
+- The bar steps aside for more games, not only those from Steam.
+- Another tab or another page of the settings changes only what is new, and the rest no longer blinks. Changing a colour or a size no
+  longer takes you back to the top of the page.
+- Icons in the notification area are sharp.
+- A picture of the wallpaper stands in for the glass on Windows 10, and the icons there are no longer empty boxes. Smooth is still made
+  for Windows 11.
+
+### Fixed
+
+- SourceTree and other programs that show their progress on the taskbar no longer crash at their start.
+- Menus of icons in the background stay open, and the bar no longer covers their last entries.
+- Pinned profiles of Chrome and Brave have their own icon, open, and keep their windows to themselves.
+- The bar comes back over maximized windows that draw their own title bar.
+- Programs that dim the screen or draw on it no longer make the bar go away.
+- Alt+Tab goes to the previous window even when the pointer lies over another one.
+- Turning off the bar on other screens no longer crashes Smooth when the settings are open on one of them.
+- A laptop beside a bigger screen has its brightness back, and a screen that cannot be dimmed no longer dims another one.
+- Events made in other time zones show at the right time. Events on weekdays stay away from the weekend, and those that give their length
+  have one.
+- "timer 1.5h" runs for an hour and a half, not for fifteen hours.
+- A screenshot flies into the pill once, not twice.
+- The preview of a colour stays in sight while you pick it.
+
+Most of this was made by people who joined in since the last version. Thank you @yanexx01, @W4L0KI, @marotherwise, @ardakrt, @till-tus,
+@AetherLapse, @usopp-sama, @VitorAf0nso, @desmonub, @juminai, @MihCWats, @samu-el, @Kukzze, @yrCodem, @uqruu8, @arex6240,
+@Jnyananjan, @dlndaii, @n3vzery, @electr0x0 and everyone who wrote down what went wrong!
+
+## 0.4.1
+
+### Fixed
+
+- Maximized windows end where the bar begins. The space for the bar was not kept before, so it covered their edge.
+- Pinned programs like Steam and Proton VPN have their icon back, and open with a click.
+- Icons of programs in the background stay in the list. Some of them, Proton VPN for one, were gone after a moment.
+- Windows of programs that run as administrator come back when you click them on the bar.
+- Pins keep the order they have on the Windows taskbar, also when some of the programs are open already.
+- Smooth no longer closes right after its start on some versions of Windows when there are a few notifications.
+- The bar no longer waits for the Windows taskbar to answer. That could make it hang, most of all on older versions of Windows 11.
+- Events that repeat every month show all their dates, and "the second Tuesday" or "the last working day" are understood.
+
+### Better
+
+- Win+B goes to the icons of programs in the background. The arrow keys move between them, and Shift+F10 or the menu key opens their
+  menu.
+
+Most of this comes from people who found the cause or sent the fix. Thank you @sakazux, @sh-ayu, @pyrosensei, @pabloescobar-reborn,
+@sivasaiboggu and @MortezaFp!
 
 ## 0.4.0
 

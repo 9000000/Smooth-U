@@ -1,5 +1,9 @@
 # Smooth U for Windows 11
 
+### Smooth U 0.5.1
+
+Includes [Smooth 0.5.0](https://github.com/fursonek/smooth/releases/tag/v0.5.0). Pin tray icons in Quick settings or open the volume arrow to mix apps. Under Settings → Bar, choose per-screen apps, floating panels, icon size and optional middle-click closing. The latter closes all windows of the selected app. Start remains centered, and floating Quick settings and Clock follow the compact bar.
+
 [Download](https://github.com/Walifun/Smooth-U/releases/latest) · [中文](../README.md) · [Build instructions](../CONTRIBUTING.md)
 
 Smooth U is an independent fork of [Smooth](https://github.com/fursonek/smooth/tree/bb7839b2af36fa1b388bcac12f394ab8915d536e), modified by Walifun on December 25–26, 2026. It supports English, Polish and Simplified Chinese.

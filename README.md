@@ -6,6 +6,12 @@
 
 Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https://github.com/fursonek/smooth) 的基础上独立维护。它保留原版的窗口切换、媒体控制、日历、便签和计时器，加入简体中文、可整理的开始菜单，以及隐藏任务栏后仍能看见的精简状态栏。
 
+## 0.5.1 新功能
+
+同步 [Smooth v0.5.0](https://github.com/fursonek/smooth/releases/tag/v0.5.0)。在快捷设置里固定托盘图标、分应用调音，在窗口预览里控制播放。悬浮栏新增多屏应用筛选、浮动面板、图标大小和中键关闭选项。[查看全部更新](CHANGELOG.md)
+
+![托盘图标固定界面](docs/images/tray-pins.png) ![应用音量混合器](docs/images/mixer.png)
+
 ## 下载与运行
 
 1. 在 [Releases](https://github.com/Walifun/Smooth-U/releases/latest) 下载 **Smooth-U-x64.zip**，解压到打算长期使用的位置。需要单文件时也可以下载 **Smooth-U.exe**。
@@ -65,6 +71,6 @@ cargo build --release --locked -p smooth-shell
 
 [参与开发](CONTRIBUTING.md) · [界面与架构](docs/DESIGN.md) · [原项目说明](https://github.com/fursonek/smooth/tree/bb7839b2af36fa1b388bcac12f394ab8915d536e)
 
-基于 Smooth 0.4.0 的 [bb7839b](https://github.com/fursonek/smooth/commit/bb7839b2af36fa1b388bcac12f394ab8915d536e)，由 Walifun 于 2026-12-25 至 2026-12-26 修改。感谢原作者和所有贡献者。Smooth U 是非官方衍生项目，与原作者和 Microsoft 均无隶属关系。
+最初基于 Smooth 0.4.0 的 [bb7839b](https://github.com/fursonek/smooth/commit/bb7839b2af36fa1b388bcac12f394ab8915d536e)，现已同步 [Smooth 0.5.0](https://github.com/fursonek/smooth/tree/v0.5.0)，由 Walifun 于 2026-12-25 至 2026-12-26 修改。感谢原作者和所有贡献者。Smooth U 是非官方衍生项目，与原作者和 Microsoft 均无隶属关系。
 
 项目整体沿用 [GNU GPL v3.0](LICENSE)。`motion`、`shapes`、`compose` 保留各自的 MIT 或 Apache-2.0 许可。天气数据来自 [Open-Meteo](https://open-meteo.com/)（CC BY 4.0）。Windows 是 Microsoft 的商标。截图使用程序内置演示数据。
