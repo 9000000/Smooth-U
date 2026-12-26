@@ -160,6 +160,7 @@ pub struct App {
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
+    desktop: wins::Desktop,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -277,6 +278,7 @@ impl App {
             timers: vec![],
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
+            desktop: wins::Desktop::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
@@ -1299,6 +1301,14 @@ impl App {
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
         st.taskbar_pins = mend(&st.taskbar_pins);
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+    }
+
+    pub fn toggle_desktop(&mut self) {
+        self.close(false);
+        if !self.run.hands_off {
+            self.desktop.toggle(&self.lister.list());
+            self.after(Tick::Windows, 100);
+        }
     }
 
     /// Read the list of windows and match them with apps.

@@ -157,11 +157,41 @@ impl Lister {
     }
 }
 
-pub fn toggle_desktop() -> Result<()> {
-    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-    unsafe {
-        let shell: IShellDispatch4 = CoCreateInstance(&Shell, None, CLSCTX_ALL)?;
-        shell.ToggleDesktop()
+/// Per-shell state. Only undo minimizations made by this button.
+/// Shell.Application.ToggleDesktop can succeed without moving any window
+/// when our notification host stands in front of Explorer's taskbar.
+#[derive(Default)]
+pub struct Desktop {
+    saved: Vec<(isize, u32)>,
+}
+impl Desktop {
+    pub fn toggle(&mut self, windows: &[Win]) {
+        // A fresh list excludes closed windows and other virtual desktops.
+        // Check the process too, since Windows can recycle a handle.
+        let live = |h, p| windows.iter().any(|w| w.hwnd == h && w.pid == p) && pid(hwnd(h)) == p && on_taskbar(hwnd(h));
+        let mut restored = false;
+        for (h, p) in self.saved.drain(..).rev() {
+            if live(h, p) && unsafe { IsIconic(hwnd(h)).as_bool() } {
+                unsafe {
+                    if !ShowWindowAsync(hwnd(h), SW_RESTORE).as_bool() {
+                        let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+                    }
+                }
+                restored = true;
+            }
+        }
+        if restored {
+            return;
+        }
+        for w in windows {
+            if !w.minimized && pid(hwnd(w.hwnd)) == w.pid && on_taskbar(hwnd(w.hwnd)) && unsafe { !IsIconic(hwnd(w.hwnd)).as_bool() } {
+                self.saved.push((w.hwnd, w.pid));
+            }
+        }
+        // Frontmost last, to avoid raising each successive window as we go.
+        for &(h, _) in self.saved.iter().rev() {
+            minimize(h);
+        }
     }
 }
 
@@ -559,12 +589,40 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires a live Explorer shell"]
-    fn desktop_automation_available() {
-        use windows::Win32::System::Com::*;
+    #[ignore = "requires an interactive Windows session"]
+    fn desktop_roundtrip() {
+        // Real off-screen test windows only. Never minimize the user's apps.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let _: IShellDispatch4 = CoCreateInstance(&Shell, None, CLSCTX_ALL).unwrap();
+            let make = |mode| {
+                let h = CreateWindowExW(WS_EX_APPWINDOW, w!("STATIC"), w!("Smooth desktop test"), WS_OVERLAPPEDWINDOW, -30000, -30000, 140, 100, None, None, None, None).unwrap();
+                let _ = ShowWindow(h, mode);
+                Win { hwnd: id(h), pid: pid(h), title: String::new(), exe: String::new(), aumid: String::new(), monitor: 0, minimized: IsIconic(h).as_bool() }
+            };
+            let list = [make(SW_SHOWNOACTIVATE), make(SW_SHOWMINNOACTIVE), make(SW_SHOWNOACTIVATE)];
+            let pump = || {
+                for _ in 0..25 {
+                    let mut m = MSG::default();
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+            };
+            let iconic = |n: usize| IsIconic(hwnd(list[n].hwnd)).as_bool();
+            pump();
+            assert!(!iconic(0) && iconic(1) && !iconic(2));
+            let mut desktop = Desktop::default();
+            desktop.toggle(&list);
+            pump();
+            assert!(iconic(0) && iconic(1) && iconic(2));
+            DestroyWindow(hwnd(list[2].hwnd)).unwrap();
+            desktop.toggle(&list[..2]);
+            pump();
+            assert!(!iconic(0) && iconic(1));
+            assert!(desktop.saved.is_empty());
+            for w in &list[..2] {
+                DestroyWindow(hwnd(w.hwnd)).unwrap();
+            }
         }
     }
     #[test]

@@ -52,14 +52,7 @@ impl App {
             }
             Act::Extract(id) => self.edit_folder(&id, false),
             Act::Ungroup(id) => self.edit_folder(&id, true),
-            Act::ShowDesktop => {
-                self.close(false);
-                if !self.run.hands_off {
-                    util::thread("desktop", || {
-                        let _ = wins::toggle_desktop();
-                    });
-                }
-            }
+            Act::ShowDesktop => self.toggle_desktop(),
             Act::SelectIsland(i) => self.select_island(i),
             Act::MoveIsland(step) => self.move_selected(step),
             Act::None | Act::Slide(_) => {}
