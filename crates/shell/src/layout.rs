@@ -225,6 +225,28 @@ mod tests {
         }
     }
     #[test]
+    fn desktop_position_slider_moves_smoothly_to_the_corner() {
+        use Island::*;
+        let sh = shared();
+        for width in [1366., 1920., 2560.] {
+            let (mut ctx, mut st) = screen(width, 1080.);
+            st.cfg.bar.order = vec![Pill, Apps, Tray, Status, ShowDesktop];
+            let mut previous = 0.;
+            for value in 50..=100 {
+                st.cfg.bar.position_island(ShowDesktop, value);
+                st.cfg.repair();
+                let row = islands(&st, &sh, &mut ctx, None);
+                let (kind, r) = *row.last().unwrap();
+                assert_eq!(kind, ShowDesktop);
+                assert!(r.x > previous, "{value}% at {width}px");
+                assert!(row.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x));
+                previous = r.x;
+            }
+            assert_eq!(previous, width - MARGIN - bar::H);
+        }
+    }
+
+    #[test]
     fn the_button_for_the_desktop_goes_to_the_corner() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1536.4, 864.0);

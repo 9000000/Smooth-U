@@ -383,12 +383,17 @@ impl Default for BarShadow {
 
 impl Bar {
     pub fn position(&self, island: Island) -> u8 {
+        if island == Island::ShowDesktop && self.positions.is_empty() && self.order.last() == Some(&island) {
+            return 100;
+        }
         self.positions.get(&island).copied().unwrap_or(50).min(100)
     }
 
     /// There is always room for the islands in order, even on a smaller screen.
     pub fn position_island(&mut self, island: Island, value: u8) {
         let Some(at) = self.order.iter().position(|i| *i == island) else { return };
+        // Read automatic positions before inserting the first custom value.
+        let mut positions = BTreeMap::new();
         for (n, &i) in self.order.iter().enumerate() {
             let old = self.position(i);
             let v = if n < at {
@@ -398,8 +403,9 @@ impl Bar {
             } else {
                 value
             };
-            self.positions.insert(i, v.min(100));
+            positions.insert(i, v.min(100));
         }
+        self.positions = positions;
     }
 
     fn repair_positions(&mut self) {
@@ -409,7 +415,9 @@ impl Bar {
         // On reorder, the new occupants inherit their slots' spacing.
         let mut v: Vec<_> = self.order.iter().map(|i| self.position(*i)).collect();
         v.sort_unstable();
-        self.positions = self.order.iter().copied().zip(v).filter(|(_, x)| *x != 50).collect();
+        // An explicit 50% keeps the desktop button in the row. Dropping it
+        // would restore automatic corner placement when every slot is at 50%.
+        self.positions = self.order.iter().copied().zip(v).filter(|(i, x)| *x != 50 || *i == Island::ShowDesktop).collect();
     }
 }
 
@@ -605,6 +613,27 @@ mod tests {
         cfg.repair();
         assert!(cfg.bar.start_folders.is_empty());
         assert_eq!(cfg.bar.start_pins.unwrap(), ["b", "c"]);
+    }
+
+    #[test]
+    fn desktop_position_survives_save_and_reset() {
+        use Island::ShowDesktop;
+        let mut cfg = Config::default();
+        assert_eq!(cfg.bar.position(ShowDesktop), 100);
+        cfg.bar.position_island(Island::Status, 25);
+        cfg.repair();
+        assert_eq!(cfg.bar.position(ShowDesktop), 100);
+        cfg.bar.positions.clear();
+        for value in [75, 50, 49, 50, 100, 50] {
+            cfg.bar.position_island(ShowDesktop, value);
+            cfg.repair();
+            cfg = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+            assert_eq!(cfg.bar.position(ShowDesktop), value);
+        }
+        cfg.bar.positions.clear();
+        assert_eq!(cfg.bar.position(ShowDesktop), 100);
+        cfg.bar.order.rotate_right(1);
+        assert_eq!(cfg.bar.position(ShowDesktop), 50);
     }
 
     #[test]
