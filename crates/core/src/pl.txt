@@ -558,3 +558,4 @@ Hide delay = Opóźnienie ukrywania
 Wait after the pointer leaves the bar = Czas od opuszczenia paska przez wskaźnik
 {} ms = {} ms
 No recent files = Brak ostatnich plików
+Now playing = Teraz odtwarzane

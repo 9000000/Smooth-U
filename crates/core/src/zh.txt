@@ -558,3 +558,4 @@ Middle-click to close an app = 中键关闭应用
 Closes all its windows instead of opening a new one = 中键点击将关闭该应用的所有窗口
 App icon size = 应用图标大小
 As in Windows = 跟随 Windows
+Now playing = 正在播放

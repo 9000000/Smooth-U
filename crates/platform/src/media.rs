@@ -1,9 +1,11 @@
 //! What is playing, from whichever app plays it.
+mod desktop;
 use crate::image::{self, Pixels};
 use crate::Post;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -15,6 +17,8 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 #[derive(Clone, Debug)]
 pub struct Track {
     pub app: String,
+    /// Window metadata only: this source has no Windows transport controls.
+    pub desktop: Option<&'static str>,
     pub title: String,
     pub artist: String,
     pub cover: Option<Arc<Pixels>>,
@@ -46,6 +50,7 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
+            && self.desktop == o.desktop
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
             && (self.now() - o.now()).abs() < 1.5
@@ -209,6 +214,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
     Ok(Track {
         app: s.SourceAppUserModelId()?.to_string(),
+        desktop: None,
         title: song.0.clone(),
         artist: song.1.clone(),
         cover: song.2.clone(),
@@ -223,21 +229,44 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     })
 }
 
+// Prefer native metadata for the same app, but a playing desktop client
+// should not be masked by a browser. An explicit source choice always wins.
+fn select(native: Option<Track>, desktop: &[desktop::Desktop], picked: Option<&str>, sources: usize) -> Option<Track> {
+    let mut local = desktop.iter().map(|d| &d.track).filter(|t| native.as_ref().is_none_or(|n| !desktop::matches(&t.app, &n.app)));
+    let selected = local.clone().find(|t| picked.is_some_and(|p| p == t.app || desktop::matches(&t.app, p))).or_else(|| {
+        if picked.is_some() && native.is_some() {
+            return None;
+        }
+        local.clone().find(|t| t.playing).or_else(|| if native.is_none() { local.next() } else { None })
+    });
+    if let Some(t) = selected {
+        let mut t = t.clone();
+        t.sources = sources.max(1);
+        Some(t)
+    } else {
+        native
+    }
+}
+
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
-        let Ok(m) = Manager::RequestAsync().and_then(|a| a.join()) else { return };
-        let send = own.clone();
-        let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = send.send(Cmd::Sessions);
-            Ok(())
-        }));
-        let send = own.clone();
-        let _ = m.SessionsChanged(&TypedEventHandler::new(move |_, _| {
-            let _ = send.send(Cmd::Sessions);
-            Ok(())
-        }));
+        let manager = Manager::RequestAsync().and_then(|a| a.join()).ok();
+        if let Some(m) = &manager {
+            let send = own.clone();
+            let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = send.send(Cmd::Sessions);
+                Ok(())
+            }));
+            let send = own.clone();
+            let _ = m.SessionsChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = send.send(Cmd::Sessions);
+                Ok(())
+            }));
+        }
+        let mut desktops = Vec::<desktop::Desktop>::new();
+        let mut poll = Instant::now();
         let mut watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None);
@@ -249,7 +278,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut all: Vec<Session> = vec![];
         loop {
             if cmd == Cmd::Sessions {
-                all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+                all = manager.as_ref().and_then(|m| m.GetSessions().ok()).map(|v| v.into_iter().collect()).unwrap_or_default();
                 // A stale preview click must never control a replacement session.
                 transports = all
                     .iter()
@@ -272,27 +301,42 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 }
             }
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-            if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
-                picked = Some(name(&all[(at + 1) % all.len()]));
+            if Instant::now() >= poll {
+                desktops = desktop::scan(&desktops);
+                poll = Instant::now() + Duration::from_millis(if desktops.is_empty() { 2400 } else { 800 });
             }
-            if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+            let native_ids = all.iter().map(name).collect::<Vec<_>>();
+            let extras = desktops.iter().filter(|d| !native_ids.iter().any(|id| desktop::matches(&d.track.app, id))).collect::<Vec<_>>();
+            let ids = native_ids.iter().chain(extras.iter().map(|d| &d.track.app)).collect::<Vec<_>>();
+            if cmd == Cmd::Other && ids.len() > 1 {
+                let i = ids.iter().position(|id| last.as_ref().is_some_and(|t| t.app == **id)).unwrap_or_default();
+                picked = Some(ids[(i + 1) % ids.len()].clone());
+            }
+            if picked.as_ref().is_some_and(|p| !ids.contains(&p)) {
+                picked = None;
+            }
+            let target = last.as_ref().map(|t| &t.app);
+            let transport = matches!(cmd, Cmd::Toggle | Cmd::Prev | Cmd::Next | Cmd::Seek(_));
+            if matches!(cmd, Cmd::Sessions | Cmd::Other | Cmd::Players) || watch.is_none() && !all.is_empty() {
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| manager.as_ref()?.GetCurrentSession().ok()).or_else(|| all.first().cloned());
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
+                    song = Default::default();
                     cmd = Cmd::Song;
                 }
             }
             if let Some(w) = &watch {
                 let s = &w.session;
-                let _ = match cmd {
-                    Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
-                    Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
-                    Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
-                    Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
-                    _ => Ok(()),
-                };
+                if transport && last.as_ref().is_some_and(|t| t.desktop.is_none()) && target == Some(&name(s)) {
+                    let _ = match cmd {
+                        Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
+                        Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
+                        Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
+                        Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                        _ => Ok(()),
+                    };
+                }
                 if cmd == Cmd::Song {
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
@@ -308,14 +352,21 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
-            if now != last {
+            let native = watch.as_ref().and_then(|w| read(&w.session, &song, ids.len()).ok()).filter(|t| !t.title.trim().is_empty());
+            let mut now = select(native, &desktops, picked.as_deref(), ids.len());
+            if let (Some(prev), Some(t)) = (&last, &mut now) {
+                if t.desktop.is_some() && prev.desktop.is_some() && t.app == prev.app && t.title == prev.title && t.artist == prev.artist && t.playing == prev.playing {
+                    t.at = prev.at;
+                }
+            }
+            if now != last || transport {
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
+            cmd = match rx.recv_timeout(poll.saturating_duration_since(Instant::now())) {
                 Ok(c) => c,
-                Err(_) => break,
+                Err(RecvTimeoutError::Timeout) => Cmd::Changed,
+                Err(RecvTimeoutError::Disconnected) => break,
             };
             // Players announce every change several times over.
             while cmd == Cmd::Changed {

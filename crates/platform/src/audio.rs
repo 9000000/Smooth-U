@@ -132,6 +132,25 @@ fn controls(d: &IMMDevice) -> Result<Vec<Control>> {
         Ok(out)
     }
 }
+/// Scan all playback endpoints: a music player can use a non-default device.
+pub(crate) fn music_outputs(accept: impl Fn(&str) -> bool) -> Result<Vec<(u32, String, bool)>> {
+    let mut out = Vec::new();
+    unsafe {
+        let devices = enumerator()?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        for i in 0..devices.GetCount()? {
+            let Ok(d) = devices.Item(i) else { continue };
+            for (c, _, exe) in controls(&d).unwrap_or_default() {
+                if !accept(&exe) {
+                    continue;
+                }
+                let Ok(pid) = c.GetProcessId() else { continue };
+                let active = c.GetState().is_ok_and(|x| x == AudioSessionStateActive);
+                out.push((pid, exe, active));
+            }
+        }
+    }
+    Ok(out)
+}
 fn sessions(d: &IMMDevice) -> Vec<Session> {
     let mut out: Vec<Session> = vec![];
     for (c, v, exe) in controls(d).unwrap_or_default() {

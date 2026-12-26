@@ -89,6 +89,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "desktop-music" => {
+            let t = st.track.as_mut()?;
+            t.app = std::env::var("SMOOTH_RENDER_PLAYER").unwrap_or_else(|_| "cloudmusic.exe".into());
+            t.desktop = Some("网易云音乐");
+            t.artist = "The Quiet Hours".into();
+            t.cover = None;
+            st.cover = None;
+            t.duration = 0.;
+            t.can_seek = false;
+            t.can_next = false;
+            t.can_prev = false;
+            What::Home
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -593,6 +606,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),
+        desktop: None,
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
         cover: Some(cover),

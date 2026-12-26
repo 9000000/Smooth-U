@@ -151,6 +151,14 @@ fn media(ui: &mut Ui, r: Rect) {
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
     let mut keys = a.cut_bottom(32.0);
+    if let Some(name) = t.desktop {
+        let action = st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(&t.app)).map_or_else(|| Act::Launch(t.app.clone()), |w| Act::Window(w.hwnd));
+        let label = if t.playing { tr("Now playing") } else { tr("Paused") };
+        let button = keys.cut_right(90.);
+        ui.text(&format!("{name} · {label}"), keys, 12., 400, c.dim);
+        ui.button(button, None, tr("Open"), Kind::Normal, action);
+        return;
+    }
     let now = t.now();
     if t.duration > 0.0 {
         let line = rect(a.x, a.y + 3.0, a.w, 14.0);
