@@ -46,6 +46,7 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    StartFocus,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -85,6 +86,24 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+}
+
+/// Captured before the panel takes focus. Never restore a recycled HWND.
+#[derive(Clone, Copy)]
+struct StartOrigin {
+    window: isize,
+    pid: u32,
+    input: isize,
+    may_retry: bool,
+}
+
+impl StartOrigin {
+    fn live(self) -> bool {
+        self.pid != 0 && wins::pid(util::hwnd(self.window)) == self.pid
+    }
+    fn can_return(self, front: isize) -> bool {
+        front == self.input || front == 0
+    }
 }
 
 struct TrayMenu {
@@ -195,6 +214,7 @@ pub struct App {
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     pub game: bool,
+    start_origin: Option<StartOrigin>,
     visible: bool,
     input_visible: bool,
     pub input_target: Option<isize>,
@@ -300,6 +320,7 @@ impl App {
             reached: vec![],
             revealed: None,
             game: false,
+            start_origin: None,
             visible: true,
             input_visible: false,
             input_target: None,
@@ -578,6 +599,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::StartFocus => self.check_start_focus(),
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -692,6 +714,11 @@ impl App {
                 self.active = on;
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
+                    return;
+                }
+                if !on && self.start_origin.is_some() {
+                    // The queued activation may already be stale.
+                    self.after(Tick::StartFocus, 16);
                     return;
                 }
                 // Clicking anywhere else closes what is open.
@@ -937,6 +964,9 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                if self.start_origin.is_some() {
+                    self.after(Tick::StartFocus, 32);
+                }
                 self.after(Tick::Look, 40);
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
@@ -1206,6 +1236,7 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     pub fn start_over(&mut self) {
+        self.release_start();
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.st.preview = Default::default();
@@ -1361,6 +1392,8 @@ impl App {
     /// Step aside during games while preserving the configured Start key.
     pub fn look_around(&mut self) {
         let front = wins::foreground();
+        let foreground_full = wins::fullscreen(front);
+        keys::FULLSCREEN.store(foreground_full.is_some() || self.start_origin.is_some(), Relaxed);
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
@@ -1370,14 +1403,23 @@ impl App {
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            if foreground_full == Some(s.m.id) || top.filter(|h| *h != front).and_then(wins::fullscreen) == Some(s.m.id) {
                 covered.push(s.m.id);
             }
         }
         let game = self.panel() != Some(&What::Start) && self.st.cfg.games.step_aside && !covered.is_empty() && {
-            let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
+            // A borderless game may not have a taskbar entry yet (or at all).
+            let exe = self
+                .st
+                .wins
+                .iter()
+                .find(|w| w.hwnd == front && !w.exe.is_empty())
+                .map(|w| w.exe.clone())
+                .or_else(|| foreground_full.and_then(|_| util::process_path(wins::pid(util::hwnd(front)))))
+                .unwrap_or_default()
+                .to_lowercase();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            wins::fullscreen(front).is_some() && known || wins::game_running()
+            foreground_full.is_some() && known || wins::game_running()
         };
         if game != self.game {
             self.game = game;
@@ -1538,8 +1580,72 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
+    /// Open on the game's monitor even when the cursor is on another display.
+    pub fn open_start_key(&mut self) {
+        let front = wins::foreground();
+        let full = wins::fullscreen(front);
+        let monitor = full.filter(|id| self.screen(*id).is_some()).unwrap_or_else(|| self.here());
+        let input = self.screen(monitor).map(|s| s.input);
+        let from_game = !self.run.hands_off && (self.game || full.is_some()) && front != 0 && !self.screens.iter().any(|s| s.input == front);
+        if self.game {
+            // The hook is still installed. Avoid restarting tray handling on
+            // every Win press and briefly changing the desktop work area.
+            self.game = false;
+            keys::GAME.store(false, Relaxed);
+            for screen in &self.screens {
+                screen.vanish(false);
+            }
+        }
+        if from_game {
+            keys::FULLSCREEN.store(true, Relaxed);
+            if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
+                screen.catch_outside(&self.st, true);
+                win::raise(screen.input);
+            }
+        }
+        self.open(What::Start, Some(monitor), None);
+        if let Some(input) = input.filter(|_| from_game) {
+            self.start_origin = Some(StartOrigin { window: front, pid: wins::pid(util::hwnd(front)), input, may_retry: true });
+            self.before = front;
+            self.after(Tick::StartFocus, 100);
+        }
+        self.after(Tick::Look, 80);
+    }
+
+    fn check_start_focus(&mut self) {
+        let Some(origin) = self.start_origin else { return };
+        let front = wins::foreground();
+        if front == origin.input {
+            // Once we have the keyboard, respect switches to other apps.
+            self.start_origin = Some(StartOrigin { may_retry: false, ..origin });
+        } else if origin.may_retry && (front == origin.window || front == 0) && origin.live() {
+            self.start_origin = Some(StartOrigin { may_retry: false, ..origin });
+            win::focus(origin.input);
+            self.after(Tick::StartFocus, 140);
+        } else {
+            self.close(false);
+        }
+    }
+
+    fn release_start(&mut self) -> Option<StartOrigin> {
+        let origin = self.start_origin.take()?;
+        self.cancel(Tick::StartFocus);
+        for screen in &mut self.screens {
+            screen.catch_outside(&self.st, false);
+        }
+        if matches!(self.grab, crate::input::Grab::DismissStart(_)) {
+            self.grab = crate::input::Grab::None;
+            win::capture(None);
+        }
+        self.after(Tick::Look, 0);
+        Some(origin)
+    }
+
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if what != What::Start {
+            self.release_start();
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1595,6 +1701,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.release_start();
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -1667,6 +1774,7 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
+        let origin = self.release_start();
         let Some(p) = self.shown.panel.take() else { return };
         self.commit_field();
         self.set_field(None);
@@ -1681,7 +1789,11 @@ impl App {
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
-        if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) && wins::exists(self.before) {
+        if let Some(origin) = origin {
+            if back && origin.can_return(mine) && origin.live() {
+                wins::activate(origin.window);
+            }
+        } else if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) && wins::exists(self.before) {
             wins::activate(self.before);
         }
         self.before = 0;
@@ -2157,3 +2269,6 @@ pub fn start(run: Run) -> Result<()> {
     app?.main_loop();
     Ok(())
 }
+
+#[cfg(test)]
+mod fullscreen_tests;

@@ -21,6 +21,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
     None,
+    /// Consume the entire click, including button-up, before returning to the game.
+    DismissStart(Button),
     /// Pressed on a place; it counts when released on the same one.
     Press {
         win: isize,
@@ -185,7 +187,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::DismissStart(_) => {}
         }
     }
 
@@ -357,6 +359,11 @@ impl App {
         self.hide_tip();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
+        if hit.is_none() && self.screens[n].dismiss_outside && self.panel() == Some(&What::Start) {
+            win::capture(Some(h));
+            self.grab = Grab::DismissStart(button);
+            return;
+        }
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
             self.close_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
@@ -446,6 +453,10 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
+            Grab::DismissStart(b) if b == button && self.screens[n].dismiss_outside => {
+                self.close(true);
+                return;
+            }
             Grab::Pin(id) => {
                 self.drag_pin(n, id, x, y);
                 self.drop_pin(button == Button::Left);
@@ -542,7 +553,7 @@ impl App {
             }
             Grab::Pin(_) => self.drop_pin(false),
             Grab::Arrange { .. } => self.drop_preview(false),
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::DismissStart(_) => {}
         }
     }
 
@@ -1043,18 +1054,10 @@ impl App {
                     smooth_platform::taskbar::cover();
                     self.after(Tick::Cover, 160);
                 }
-                if self.game {
-                    // The input surface must be visible before open() takes focus.
-                    for screen in &self.screens {
-                        screen.vanish(false);
-                        screen.raise();
-                    }
-                }
-                self.after(Tick::Look, 80);
-                if self.shown.panel.is_some() && !self.soft && self.panel() != Some(&What::Start) {
-                    self.close(true)
+                if self.shown.panel.is_some() && !self.soft {
+                    self.close(true);
                 } else {
-                    toggle(self, What::Start)
+                    self.open_start_key();
                 }
             }
             Key::Search => toggle(self, What::Start),

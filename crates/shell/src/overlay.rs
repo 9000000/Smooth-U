@@ -168,6 +168,7 @@ pub struct Overlay {
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
+    pub dismiss_outside: bool,
     pub side: Side,
     pub hide_since: Option<Instant>,
     /// The pill is out without the others, so it takes the middle of the screen.
@@ -230,6 +231,7 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
+            dismiss_outside: false,
             side: Side::Here,
             hide_since: None,
             alone: false,
@@ -592,8 +594,24 @@ impl Overlay {
         Some((((r.x - 36.0) * self.scale).floor().max(0.0) as i32, (((r.right() + 36.0) * self.scale).ceil() as i32).min(self.m.w)))
     }
 
-    /// Take clicks exactly where there is glass.
+    /// While Start covers a game, catch the dismissing click on this
+    /// monitor only. Otherwise hit-test just the glass and reveal strip.
+    pub fn catch_outside(&mut self, st: &State, on: bool) {
+        if self.dismiss_outside != on {
+            self.dismiss_outside = on;
+            self.mask(st);
+        }
+    }
+
     fn mask(&mut self, st: &State) {
+        if self.dismiss_outside {
+            let screen = [(0, 0, self.m.w, self.m.h, 0)];
+            if self.region != screen {
+                win::region(self.input, &screen);
+                self.region = screen.to_vec();
+            }
+            return;
+        }
         let k = self.scale;
         let mut v: Vec<_> = vec![];
         if self.side != Side::Here && !self.kept_off {

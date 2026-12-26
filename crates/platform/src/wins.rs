@@ -385,6 +385,11 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     // `WS_MAXIMIZE`, and while the taskbar is hidden `rcWork` is the whole screen.
     // Being maximised alone says nothing: a browser that was maximised still is while it plays a video in full
     // screen, but it has taken its frame off.
+    // A borderless Unreal/Unity game can keep its resize frame and report
+    // itself maximized. Require the monitor's exact bounds, not rcWork.
+    if matches!(class, "UnrealWindow" | "UnityWndClass") && !style.contains(WS_CAPTION) && r == q {
+        return true;
+    }
     let resizable = style.contains(WS_THICKFRAME);
     let maximised = zoomed || style.contains(WS_MAXIMIZE);
     if maximised && (resizable || style.contains(WS_CAPTION)) || resizable && !style.contains(WS_POPUP) {
@@ -646,6 +651,10 @@ mod tests {
         let over = RECT { left: -7, top: -7, right: 2567, bottom: 1607 };
         assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP, false, screen, screen));
         assert!(is_fullscreen_window("UnityWndClass", WINDOW_STYLE(0), false, screen, screen));
+        let game = WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE;
+        assert!(is_fullscreen_window("UnrealWindow", game, true, screen, screen));
+        assert!(!is_fullscreen_window("UnrealWindow", game | WS_CAPTION, true, screen, screen));
+        assert!(!is_fullscreen_window("UnrealWindow", game, true, RECT { bottom: 1500, ..screen }, screen));
         assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_MAXIMIZE | WS_SYSMENU, true, screen, screen), "a video in a browser that was maximised");
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE, true, over, screen));
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE, true, screen, screen));
