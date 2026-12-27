@@ -1,8 +1,8 @@
 # Smooth U for Windows 11
 
-### 0.6.1 local preview
+### 0.6.1
 
-Click the music pill to open the player. The expanded view contains previous, play or pause, next, and supported repeat and shuffle modes, seeking and per-player volume. NetEase Cloud Music can use its desktop playback controls when Windows has no media session. Progress appears as a percentage when duration is unknown. An ambiguous audio session disables the volume slider. Open the mixer to mute individual apps.
+Click the music pill to open the player. The expanded view contains previous, play or pause, next, supported playback modes and per-player volume. NetEase Cloud Music can use its desktop playback controls when Windows has no media session. Open the player to seek within a track. An ambiguous audio session disables the volume slider. Open the mixer to mute individual apps.
 
 Choose Liquid under Appearance to reveal Glass resolution. The default 25% scales the backdrop only. Select 33.3% for the original detail or 20% and 16.7% to reduce rendering work. Choose date format under General, and per-app wheel behavior under Scrolling. Add Device charge under Bar and enable low battery warnings in Notifications. Connected devices must expose battery data. These features build on [basarersek/smooth](https://github.com/basarersek/smooth) and [ShouHe158/Smooth-U](https://github.com/ShouHe158/Smooth-U).
 
