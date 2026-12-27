@@ -1,7 +1,7 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
-use smooth_compose::{Align, Bitmap, Painter, Sky, Step, TextStyle};
+use smooth_compose::{Align, Bitmap, Painter, Sky, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -457,47 +457,18 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
-const MARK: f32 = 0.72;
-
-const PANE: [Step; 10] = [
-    Step::Line(7.65, 0.0),
-    Step::Curve((8.37, 0.0), (8.59, 0.54), (8.23, 1.34)),
-    Step::Curve((7.71, 2.52), (7.3, 3.69), (7.2, 4.84)),
-    Step::Curve((7.1, 5.99), (7.3, 7.11), (7.72, 8.22)),
-    Step::Curve((8.0, 8.96), (7.78, 9.7), (7.08, 9.98)),
-    Step::Curve((6.04, 10.4), (5.01, 10.6), (4.01, 10.5)),
-    Step::Curve((3.01, 10.4), (2.03, 9.99), (1.06, 9.47)),
-    Step::Curve((0.42, 9.11), (0.0, 8.37), (0.0, 7.65)),
-    Step::Line(0.0, 5.5),
-    Step::Curve((0.0, 2.2), (2.2, 0.0), (5.5, 0.0)),
-];
-const PANE_START: (f32, f32) = (5.5, 0.0);
-const PANE_SQUARE: f32 = 20.0;
-
-pub fn mark(p: &Painter, c: &Palette, r: Rect) {
-    let k = r.w / PANE_SQUARE;
-    for quarter in 0..4 {
-        let at = |(x, y): (f32, f32)| {
-            let (x, y) = (0..quarter).fold((x, y), |(x, y), _| (PANE_SQUARE - y, x));
-            (r.x + x * k, r.y + y * k)
-        };
-        let steps = PANE.map(|s| match s {
-            Step::Line(x, y) => {
-                let (x, y) = at((x, y));
-                Step::Line(x, y)
-            }
-            Step::Curve(a, b, to) => Step::Curve(at(a), at(b), at(to)),
-        });
-        p.shape(at(PANE_START), &steps, c.accent);
-    }
-}
-
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => icon(p, c, b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        Drawn::Mark => mark(p, c, r.center(r.h * MARK, r.h * MARK)),
+        Drawn::Mark => {
+            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let s = r.h * 0.285;
+                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
+                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+            }
+        }
     }
 }
 

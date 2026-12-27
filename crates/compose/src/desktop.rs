@@ -335,6 +335,12 @@ impl Desktop {
             None => false,
         }
     }
+    /// Link the DWM thumbnails straight to the glass. The compositor now
+    /// samples the current content on each present without CPU snapshots.
+    pub fn live(mut self) -> Result<Self> {
+        self.direct()?;
+        Ok(self)
+    }
     fn direct(&mut self) -> Result<()> {
         let Some(flat) = self.flat.take() else { return Ok(()) };
         flat.stage.Children()?.RemoveAll()?;
@@ -609,6 +615,22 @@ pub(crate) mod tests {
         assert!(!tired(since + PATIENCE, since));
     }
     #[test]
+    fn live_surface_follows_content_without_another_snapshot() {
+        let (_queue, gfx) = stage();
+        let d = Desktop::new(&gfx, 0, SIZE, None, rgb(0), Haze::full(true)).unwrap().live().unwrap();
+        let kids = d.windows.Children().unwrap();
+        let brush = gfx.compositor.CreateSurfaceBrush().unwrap();
+        d.scene.sight.borrow().put(&brush).unwrap();
+        let output = sheet(&gfx, 0);
+        output.SetBrush(&brush).unwrap();
+        for (color, index) in [(0xff0000, RED), (0x00ff00, GREEN)] {
+            kids.RemoveAll().unwrap();
+            kids.InsertAtTop(&sheet(&gfx, color)).unwrap();
+            let px = pixel(&gfx, &output.cast().unwrap(), 45, 25);
+            assert!(is(px, index), "{px:?}");
+        }
+    }
+    #[test]
     fn the_windows_stay_in_the_glass_while_its_style_changes() {
         let (_queue, gfx) = stage();
         let c = &gfx.compositor;
@@ -750,6 +772,19 @@ pub(crate) mod tests {
             d.rest();
             d.show(&[]);
             assert!(d.scene.sight.borrow().picture.is_none());
+        }
+        {
+            let mut d = Desktop::new(&gfx, own.0 as isize, SIZE, None, rgb(0), Haze::full(true)).unwrap().live().unwrap();
+            let brush = gfx.compositor.CreateSurfaceBrush().unwrap();
+            d.scene.sight.borrow().put(&brush).unwrap();
+            let output = sheet(&gfx, 0);
+            output.SetSize(d.scene.size).unwrap();
+            output.SetBrush(&brush).unwrap();
+            for (source, index) in [(red, RED), (green, GREEN)] {
+                d.show(&[(source.0 as isize, a.1)]);
+                let px = pixel(&gfx, &output.cast().unwrap(), 70, 50);
+                assert!(is(px, index), "DWM live {px:?}");
+            }
         }
         for h in [own, red, green] {
             unsafe { DestroyWindow(h) }.unwrap();

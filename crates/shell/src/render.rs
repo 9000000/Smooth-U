@@ -100,7 +100,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             t.artist = "The Quiet Hours".into();
             t.cover = None;
             st.cover = None;
-            t.duration = 0.;
+            t.duration = 212.266;
             t.can_seek = false;
             t.can_next = false;
             t.can_prev = false;

@@ -303,7 +303,7 @@ impl Overlay {
                 None => {
                     self.stirred = Instant::now();
                     self.behind_at = Some(self.stirred);
-                    Desktop::new(&self.gfx, self.show, size, wall, plain, haze)
+                    Desktop::new(&self.gfx, self.show, size, wall, plain, haze).and_then(Desktop::live).or_else(|_| Desktop::new(&self.gfx, self.show, size, wall, plain, haze))
                 }
             };
             if let Ok(desktop) = desktop {

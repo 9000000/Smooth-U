@@ -148,37 +148,24 @@ fn media(ui: &mut Ui, r: Rect) {
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
-    let mut extra = a.cut_bottom(36.);
-    extra.cut_top(6.);
     use smooth_platform::media::{Cmd, Mode};
-    if let Some(mode) = t.details.mode {
-        let label = match mode {
-            Mode::Order => tr("In order"),
-            Mode::List => tr("Repeat all"),
-            Mode::One => tr("Repeat one"),
-            Mode::Shuffle => tr("Shuffle"),
-            Mode::Smart => tr("Heartbeat mode"),
-        };
-        ui.button(extra.cut_left(94.), None, label, Kind::Normal, Act::Media(t.desktop_target.map_or(Cmd::Mode, Cmd::DesktopMode)));
-        extra.cut_left(6.);
-    }
-    if let Some(active) = t.details.shuffle {
-        ui.button(extra.cut_left(88.), None, tr("Shuffle"), if active { Kind::Primary } else { Kind::Normal }, Act::Media(Cmd::Shuffle));
-        extra.cut_left(6.);
-    }
+    let mut keys = a.cut_bottom(36.);
+    let mut extra = keys.cut_right(212.);
+    let mut timeline = a.cut_bottom(36.);
+    let cover = a.cut_left(56.0);
     if let Some(session) = st.sound.player_session(&t.app, &st.wins) {
         let (v, muted) = (session.volume, session.muted);
-        ui.icon_button(extra.cut_left(32.), super::bar::level_glyph(v, muted), if muted { tr("Unmute") } else { tr("Mute") }, Act::MuteApp(session.exe.clone(), !muted));
+        ui.icon_button(extra.cut_left(32.).center(32., 32.), super::bar::level_glyph(v, muted), if muted { tr("Unmute") } else { tr("Mute") }, Act::MuteApp(session.exe.clone(), !muted));
         ui.right(&format!("{:.0}%", v * 100.), extra.cut_right(44.), 11.5, 400, c.dim);
-        ui.slider(extra, v, None, tr("Volume"), Slide::App(session.exe.clone()));
+        extra.cut_left(4.);
+        rail(ui, extra.center(extra.w, 24.), v, tr("Volume"), Some(Slide::App(session.exe.clone())));
     } else {
         ui.right(tr("Player volume unavailable"), extra, 12., 400, c.dim);
     }
-    let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, cover.w / 2.0, 1.0),
         None => {
-            ui.p.fill(cover, 13.0, c.track);
+            ui.p.fill(cover, cover.w / 2., c.track);
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
         }
     }
@@ -187,10 +174,29 @@ fn media(ui: &mut Ui, r: Rect) {
         s.detail = t.title.clone();
     }
     a.cut_left(14.0);
-    let mut top = a.cut_top(40.0);
+    let mut top = a.center(a.w, 40.);
+    if let Some(mode) = t.details.mode {
+        let (glyph, label) = match mode {
+            Mode::Order => ('\u{E8FD}', tr("In order")),
+            Mode::List => ('\u{E8EE}', tr("Repeat all")),
+            Mode::One => ('\u{E8ED}', tr("Repeat one")),
+            Mode::Shuffle => ('\u{E8B1}', tr("Shuffle")),
+            Mode::Smart => ('\u{EB51}', tr("Heartbeat mode")),
+        };
+        let b = top.cut_right(36.).center(32., 32.);
+        ui.p.fill(b, 16., c.track);
+        ui.icon_button(b, glyph, label, Act::Media(t.desktop_target.map_or(Cmd::Mode, Cmd::DesktopMode))).tip = Some(label.into());
+    }
+    if let Some(active) = t.details.shuffle {
+        let b = top.cut_right(36.).center(32., 32.);
+        if active {
+            ui.p.fill(b, 16., c.accent.alpha(0.3));
+        }
+        ui.icon_button(b, '\u{E8B1}', tr("Shuffle"), Act::Media(Cmd::Shuffle)).tip = Some(tr("Shuffle").into());
+    }
     if t.sources > 1 {
         let b = top.cut_right(30.0);
-        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+        ui.icon_button(b.center(28., 28.), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
@@ -201,40 +207,44 @@ fn media(ui: &mut Ui, r: Rect) {
         let s = ui.spot(hit, tr("Open"), 8.0, act);
         s.detail = t.title.clone();
     }
-    let mut keys = a.cut_bottom(32.0);
+
     if let Some(name) = t.desktop.filter(|_| t.desktop_target.is_none()) {
         let action = st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(&t.app)).map_or_else(|| Act::Launch(t.app.clone()), |w| Act::Window(w.hwnd));
         let label = if t.playing { tr("Now playing") } else { tr("Paused") };
-        let button = keys.cut_right(90.);
-        ui.text(&format!("{name} · {label}"), keys, 12., 400, c.dim);
+        let button = timeline.cut_right(90.);
+        ui.text(&format!("{name} · {label}"), timeline, 12., 400, c.dim);
         ui.button(button, None, tr("Open"), Kind::Normal, action);
         return;
     }
     let now = t.now();
     if let Some(fraction) = t.details.fraction.or_else(|| t.has_timeline().then_some(now / t.duration)) {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = fraction.clamp(0., 1.) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek || t.details.fraction.is_some() {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Playback position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
-        let w = 56.0;
-        if t.details.fraction.is_some() {
-            ui.text(&format!("{:.0}%", v * 100.), keys.cut_left(w), 11.5, 400, c.dim);
-            keys.cut_right(w);
-        } else {
-            ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-            ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
-        }
+        let v = fraction.clamp(0., 1.);
+        let width = if t.duration >= 3600. { 58. } else { 42. };
+        let time = |seconds: f64| if t.duration > 0. { countdown(seconds as i64) } else { "–:––".to_owned() };
+        ui.text(&time(v * t.duration), timeline.cut_left(width), 11.5, 500, c.dim);
+        ui.right(&time(t.duration), timeline.cut_right(width), 11.5, 500, c.dim);
+        rail(ui, timeline.center(timeline.w, 24.), v as f32, tr("Playback position"), (t.can_seek || t.details.fraction.is_some()).then_some(Slide::Seek));
     }
     let [prev, toggle, next] = t.buttons();
-    transport_keys(ui, keys, t.playing, prev, toggle, next);
+    transport_keys(ui, keys.cut_left(132.), t.playing, prev, toggle, next);
+}
+
+fn rail(ui: &mut Ui, line: Rect, v: f32, label: &str, slide: Option<Slide>) {
+    let c = ui.c;
+    let v = v.clamp(0., 1.);
+    let tint = music_color(ui.st);
+    let bar = rect(line.x, line.cy() - 2., line.w, 4.);
+    ui.p.fill(bar, 2., c.track);
+    if v > 0. {
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.), 4.), 2., tint);
+    }
+    if let Some(slide) = slide {
+        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5., tint.mix(c.text, 0.35));
+        let spot = ui.spot(line, label, 0., Act::Slide(slide));
+        spot.role = Role::Slider;
+        spot.value = v;
+        spot.glow = None;
+    }
 }
 
 pub(super) fn transport_keys(

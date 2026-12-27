@@ -181,12 +181,24 @@ fn rail(node: &IAccessible, origin: (i32, i32, i32, i32)) -> Option<(i32, i32, i
     if !(120..=16384).contains(&w) || !(1..=24).contains(&h) || left < 0 || top < 0 || left.checked_add(w)? > width || top.checked_add(h)? > height || height - top > 300 {
         return None;
     }
-    // The thin thumb, not the longer buffered portion, marks playback.
-    let fraction = children(node).iter().find_map(|n| {
-        let (a, b, c, d) = bounds(n)?;
+    // Playing versions can hide the thumb. The last fill follows playback,
+    // while an earlier, longer fill can represent only buffered data.
+    let kids = children(node);
+    let mut fill = None;
+    let mut thumb = None;
+    for n in kids.iter().skip(2) {
+        let Some((a, b, c, d)) = bounds(n) else { continue };
         let pos = a.checked_sub(x)?;
-        (b == y && d == h && (1..=16).contains(&c) && (0..=w).contains(&pos)).then_some((pos as f64 + c as f64 / 2.) / w as f64)
-    })?;
+        if b != y || d != h || !(0..=w).contains(&pos) {
+            continue;
+        }
+        if pos == 0 && (0..=w).contains(&c) {
+            fill = Some(c as f64 / w as f64);
+        } else if (1..=16).contains(&c) {
+            thumb = Some((pos as f64 + c as f64 / 2.) / w as f64);
+        }
+    }
+    let fraction = thumb.or(fill)?;
     Some((left, top + h / 2, w, fraction.min(1.)))
 }
 fn controls(root: IAccessible, deadline: Instant) -> Option<Row> {
@@ -414,7 +426,7 @@ mod tests {
         let snapshot = || unsafe { (GetForegroundWindow(), IsIconic(host).as_bool(), IsWindowVisible(host).as_bool()) };
         let before = snapshot();
         let details = request(player, Op::Read).expect("verified NetEase row");
-        eprintln!("mode {:?}, progress available {}", details.mode, details.fraction.is_some());
+        eprintln!("mode {:?}, progress available {}, seconds {:?}", details.mode, details.fraction.is_some(), crate::media::artwork::duration(&player.track));
         let deadline = Instant::now() + Duration::from_secs(2);
         let found = renderers(host, player.pid).into_iter().any(|view| {
             let Some(row) = document(view, deadline).and_then(|doc| controls(doc, deadline)) else { return false };
