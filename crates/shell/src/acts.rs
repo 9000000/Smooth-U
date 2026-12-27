@@ -53,6 +53,11 @@ impl App {
             }
             Act::Extract(id) => self.edit_folder(&id, false),
             Act::Ungroup(id) => self.edit_folder(&id, true),
+            Act::Program(a) => {
+                self.st.program = a;
+                self.try_wheel();
+                self.dirty |= topic::VIEW;
+            }
             Act::ShowDesktop => self.toggle_desktop(),
             Act::SelectIsland(i) => self.select_island(i),
             Act::MoveIsland(step) => self.move_selected(step),
@@ -627,6 +632,11 @@ impl App {
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
                 }
+            }
+            Field::Program => {
+                clear(self);
+                self.set_field(None);
+                self.set(|c| c.scroll.list(&text));
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
         }

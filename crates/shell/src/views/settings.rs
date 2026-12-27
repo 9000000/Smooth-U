@@ -5,6 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
+use smooth_core::date::Date;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
@@ -22,6 +23,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
+        Page::Scroll => (g::MOUSE, tr("Scrolling")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -123,6 +125,7 @@ impl List<'_, '_, '_> {
                 Island::Github => g::CODE,
                 Island::ScreenTime => g::TIMER,
                 Island::Wallpaper => g::PICTURE,
+                Island::Charge => g::DEVICE,
                 Island::ShowDesktop => g::SCREEN,
             };
             let name = island_name(island);
@@ -172,6 +175,14 @@ impl List<'_, '_, '_> {
         let r = self.a.cut_top(28.0);
         if !self.dry {
             self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
+        }
+    }
+    fn section_with(&mut self, s: &str, label: &str, act: Option<Act>) {
+        let r = rect(self.a.x, self.a.y + 8.0, self.a.w, 28.0);
+        self.section(s);
+        if let Some(act) = act.filter(|_| !self.dry) {
+            let w = self.ui.p.measure(label, 13.0, 600) + 28.0;
+            self.ui.button(rect(r.right() - w, r.cy() - 14.0, w, 26.0), None, label, Kind::Normal, act).detail = s.into();
         }
     }
     /// Inline controls use the padded content area. A switch uses the entire card.
@@ -240,6 +251,14 @@ impl List<'_, '_, '_> {
             }
         }
     }
+    fn knob(&mut self, title: &str, sub: &str, k: Knob) {
+        self.slider(title, sub, k.place(&self.ui.st.cfg.look), Slide::Knob(k));
+    }
+    fn slider(&mut self, title: &str, sub: &str, place: f32, to: Slide) {
+        if let Some(q) = self.row(title, sub, 230.0) {
+            self.ui.slider(rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0), place, None, title, to);
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -270,10 +289,17 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Charge => tr("Device charge"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
 
+mod scroll;
+use scroll::scrolling;
+use smooth_core::{
+    knob::Knob,
+    scroll::{file_name, is, Dial},
+};
 fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -287,6 +313,8 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
+            let example = st.date(Date::of(st.now), DateStyle::Weekday);
+            l.pick(tr("Date"), "", picks!(cfg.general.date, general.date; &example => DateStyle::Weekday, "DD/MM/YY" => DateStyle::DayMonth, "MM/DD/YY" => DateStyle::MonthDay));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             use crate::install::Startup;
@@ -302,11 +330,16 @@ fn rows(l: &mut List, p: Page) {
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid,tr("Liquid")=>Glass::Liquid),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            if !l.ui.st.solid() {
+                l.slider(tr("Tint"), tr("How strongly the glass is coloured"), cfg.look.tint / Look::THICKEST, Slide::Tint);
+            }
+            let liquid = cfg.look.glass == Glass::Liquid;
+            if liquid {
+                l.knob(tr("Blur"), tr("How soft things look behind the text"), Knob::Blur);
+                l.knob(tr("Edge"), tr("How strongly the edge bends what is behind it"), Knob::Bend);
+                l.knob(tr("Colour fringe"), tr("The thin rainbow at the edge"), Knob::Fringe);
             }
             shadow_controls(l);
             l.section(tr("Colour and typeface"));
@@ -315,6 +348,9 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+            if liquid {
+                l.knob(tr("Stretch"), tr("How far the glass stretches when it moves"), Knob::Flex);
+            }
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
@@ -411,6 +447,7 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
         }
+        Page::Scroll => scrolling(l),
         Page::Home => {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
@@ -438,6 +475,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
         Page::Alerts => {
+            l.toggle(tr("Low charge"), tr("At 20 and 10 percent"), cfg.alerts.low_charge, |c| c.alerts.low_charge ^= true);
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);

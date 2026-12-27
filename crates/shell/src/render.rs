@@ -92,6 +92,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let t = st.track.as_mut()?;
             t.app = std::env::var("SMOOTH_RENDER_PLAYER").unwrap_or_else(|_| "cloudmusic.exe".into());
             t.desktop = Some("网易云音乐");
+            use smooth_platform::media::{DesktopTarget, Mode};
+            t.desktop_target = Some(DesktopTarget { window: 1, pid: 1 });
+            t.details.mode = Some(Mode::List);
+            t.details.fraction = Some(0.43);
+            st.sound.sessions[0].exe = t.app.clone();
             t.artist = "The Quiet Hours".into();
             t.cover = None;
             st.cover = None;
@@ -339,7 +344,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -360,13 +365,13 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 let (w, h) = ((r.w * scale).ceil() as u32, (r.h * scale).ceil() as u32);
                 let bgra = gfx.offscreen(w, h, scale, |p| {
                     p.inner(rect(0.0, 0.0, r.w, r.h), |p| {
-                        let mut ui = Ui::new(p, &st, ctx);
+                        let mut ui = Ui::new(p, &st, &st.pal, ctx);
                         views::draw(&mut ui, &what);
                         out = ui.out;
                     });
                     if let Some((a, h)) = out.body {
                         p.clip(a);
-                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
+                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, &st.pal, ctx), &what));
                         p.unclip();
                     }
                 })?;
@@ -433,7 +438,7 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
-        let mut ui = Ui::new(p, st, ctx);
+        let mut ui = Ui::new(p, st, &st.pal, ctx);
         views::draw(&mut ui, w);
         out = ui.out;
         if let Some((r, q)) = out.ring {
@@ -460,7 +465,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some((r, h)) = out.body {
             p.clip(r);
             p.inner(rect(r.x, r.y, r.w, h), |p| {
-                let mut ui = Ui::new(p, st, ctx);
+                let mut ui = Ui::new(p, st, &st.pal, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
@@ -477,7 +482,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
         Some(x) => {
@@ -610,6 +615,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),
         desktop: None,
+        desktop_target: None,
+        details: Default::default(),
+        rate: 1.,
+        timeline_valid: true,
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
         cover: Some(cover),

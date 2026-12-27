@@ -82,6 +82,7 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Scroll,
     Home,
     Search,
     Alerts,
@@ -92,7 +93,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Scroll, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,6 +106,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    Program,
     Search,
     Todo,
     Agenda,
@@ -136,6 +138,8 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Knob(smooth_core::knob::Knob),
+    Wheel(smooth_core::scroll::Dial),
     IconSize,
 }
 
@@ -162,6 +166,7 @@ pub enum Claude {
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
+    Program(Option<String>),
     Fold(usize),
     Folder(String),
     Extract(String),
@@ -373,6 +378,10 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    pub other: Option<Palette>,
+    pub charges: Vec<smooth_core::charge::Charge>,
+    pub program: Option<String>,
+    pub wheel_taken: bool,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -469,6 +478,10 @@ impl State {
             pin_drag: None,
             input: Default::default(),
             preview: Default::default(),
+            other: None,
+            charges: vec![],
+            program: None,
+            wheel_taken: false,
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
@@ -546,6 +559,18 @@ impl State {
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
+    }
+    pub fn solid(&self) -> bool {
+        use smooth_core::config::Glass;
+        self.cfg.look.glass == Glass::Solid || (!self.look.transparency && self.cfg.look.glass != Glass::Liquid)
+    }
+    pub fn date(&self, day: Date, style: smooth_core::config::DateStyle) -> String {
+        use smooth_core::config::DateStyle;
+        match style {
+            DateStyle::Weekday => smooth_core::i18n::short_date(day),
+            DateStyle::DayMonth => day.day_first(),
+            DateStyle::MonthDay => day.month_first(),
+        }
     }
     pub fn h24(&self) -> bool {
         use smooth_core::config::Clock;

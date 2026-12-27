@@ -42,7 +42,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
+        y += 152.0 + 10.0;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(152.0));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -98,7 +98,7 @@ pub fn draw(ui: &mut Ui) {
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
             })
             .collect();
-        ui.segments(a.cut_top(36.0), &items);
+        ui.tabs(a.cut_top(36.0), &items);
         a.cut_top(10.0);
         let mut list = a.cut_top(LIST);
         a.cut_top(10.0);
@@ -148,6 +148,32 @@ fn media(ui: &mut Ui, r: Rect) {
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
+    let mut extra = a.cut_bottom(36.);
+    extra.cut_top(6.);
+    use smooth_platform::media::{Cmd, Mode};
+    if let Some(mode) = t.details.mode {
+        let label = match mode {
+            Mode::Order => tr("In order"),
+            Mode::List => tr("Repeat all"),
+            Mode::One => tr("Repeat one"),
+            Mode::Shuffle => tr("Shuffle"),
+            Mode::Smart => tr("Heartbeat mode"),
+        };
+        ui.button(extra.cut_left(94.), None, label, Kind::Normal, Act::Media(t.desktop_target.map_or(Cmd::Mode, Cmd::DesktopMode)));
+        extra.cut_left(6.);
+    }
+    if let Some(active) = t.details.shuffle {
+        ui.button(extra.cut_left(88.), None, tr("Shuffle"), if active { Kind::Primary } else { Kind::Normal }, Act::Media(Cmd::Shuffle));
+        extra.cut_left(6.);
+    }
+    if let Some(session) = st.sound.player_session(&t.app, &st.wins) {
+        let (v, muted) = (session.volume, session.muted);
+        ui.icon_button(extra.cut_left(32.), super::bar::level_glyph(v, muted), if muted { tr("Unmute") } else { tr("Mute") }, Act::MuteApp(session.exe.clone(), !muted));
+        ui.right(&format!("{:.0}%", v * 100.), extra.cut_right(44.), 11.5, 400, c.dim);
+        ui.slider(extra, v, None, tr("Volume"), Slide::App(session.exe.clone()));
+    } else {
+        ui.right(tr("Player volume unavailable"), extra, 12., 400, c.dim);
+    }
     let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, cover.w / 2.0, 1.0),
@@ -176,7 +202,7 @@ fn media(ui: &mut Ui, r: Rect) {
         s.detail = t.title.clone();
     }
     let mut keys = a.cut_bottom(32.0);
-    if let Some(name) = t.desktop {
+    if let Some(name) = t.desktop.filter(|_| t.desktop_target.is_none()) {
         let action = st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(&t.app)).map_or_else(|| Act::Launch(t.app.clone()), |w| Act::Window(w.hwnd));
         let label = if t.playing { tr("Now playing") } else { tr("Paused") };
         let button = keys.cut_right(90.);
@@ -185,13 +211,13 @@ fn media(ui: &mut Ui, r: Rect) {
         return;
     }
     let now = t.now();
-    if t.duration > 0.0 {
+    if let Some(fraction) = t.details.fraction.or_else(|| t.has_timeline().then_some(now / t.duration)) {
         let line = rect(a.x, a.y + 3.0, a.w, 14.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
+        let v = fraction.clamp(0., 1.) as f32;
         ui.p.fill(bar, 2.0, c.track);
         ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek {
+        if t.can_seek || t.details.fraction.is_some() {
             ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
             let s = ui.spot(line, tr("Playback position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
@@ -199,11 +225,16 @@ fn media(ui: &mut Ui, r: Rect) {
             s.value = v;
         }
         let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        if t.details.fraction.is_some() {
+            ui.text(&format!("{:.0}%", v * 100.), keys.cut_left(w), 11.5, 400, c.dim);
+            keys.cut_right(w);
+        } else {
+            ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
+            ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        }
     }
-    use smooth_platform::media::Cmd;
-    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    let [prev, toggle, next] = t.buttons();
+    transport_keys(ui, keys, t.playing, prev, toggle, next);
 }
 
 pub(super) fn transport_keys(

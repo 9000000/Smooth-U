@@ -1,7 +1,7 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
-use smooth_compose::{Align, Bitmap, Painter, TextStyle};
+use smooth_compose::{Align, Bitmap, Painter, Sky, Step, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -9,6 +9,7 @@ use std::rc::Rc;
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
     pub const SETTINGS: char = '\u{E713}';
+    pub const MOUSE: char = '\u{E962}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
     pub const WIFI: [char; 5] = ['\u{EB5E}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
@@ -58,6 +59,8 @@ pub mod g {
     pub const NETWORK: char = '\u{E968}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
+    pub const GAMEPAD: char = '\u{E7FC}';
+    pub const DEVICE: char = '\u{E957}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
@@ -156,22 +159,41 @@ impl PartialEq for Drawn {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rows {
+    pub list: Tab,
+    pub parts: Vec<(u64, f32)>,
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    pub rows: Option<Rows>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    pub skies: Vec<(Rect, Color, Sky)>,
+    pub glows: Vec<(Rect, Color)>,
+    pub chosen: Option<(Rect, f32, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+}
+impl Out {
+    pub fn list(&self) -> Option<Tab> {
+        self.rows.as_ref().map(|r| r.list)
+    }
+}
+
+fn filled(r: Rect, value: f32) -> Rect {
+    rect(r.x, r.y, (r.w * value.min(1.0)).max(r.h), r.h)
 }
 
 pub struct Ui<'a, 'p> {
@@ -190,6 +212,7 @@ pub struct Ctx {
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
+    pub flat: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -200,8 +223,8 @@ pub enum Kind {
 }
 
 impl<'a, 'p> Ui<'a, 'p> {
-    pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+    pub fn new(p: &'a mut Painter<'p>, st: &'a State, c: &Palette, ctx: Ctx) -> Self {
+        Ui { p, st, c: *c, out: Out::default(), ctx }
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -279,6 +302,19 @@ impl<'a, 'p> Ui<'a, 'p> {
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
+    pub fn meter(&mut self, r: Rect, value: f32, color: Color) {
+        let q = r.h / 2.0;
+        self.p.fill(r, q, self.c.track);
+        if value > 0.0 {
+            self.p.fill(filled(r, value), q, color);
+        }
+    }
+    pub fn charging_meter(&mut self, r: Rect, value: f32, color: Color) {
+        self.meter(r, value, color);
+        if value > 0.0 && self.st.look.animations {
+            self.out.glows.push((filled(r, value), color));
+        }
+    }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
@@ -295,11 +331,19 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.value = v;
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
+        self.choices(r, items, false);
+    }
+    pub fn tabs(&mut self, r: Rect, items: &[(String, bool, Act)]) {
+        self.choices(r, items, !self.ctx.flat);
+    }
+    fn choices(&mut self, r: Rect, items: &[(String, bool, Act)], slides: bool) {
         self.p.fill(r, 12.0, self.c.well);
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
         for ((label, on, act), cell) in items.iter().zip(cells) {
-            if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+            match *on {
+                true if slides => self.out.chosen = Some((cell, 9.5, self.c.raised)),
+                true => self.p.fill(cell, 9.5, self.c.raised),
+                false => {}
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
             let s = self.spot(cell, label, 9.5, act.clone());
@@ -370,7 +414,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         match i {
             IconRef::Glyph(gl) => self.p.icon(*gl, r, r.h * 0.56, self.c.text),
             IconRef::App(k) | IconRef::File(k) => match self.st.icon(k) {
-                Some(b) => self.p.image_fit(&b, r, 1.0),
+                Some(b) => icon(self.p, &self.c, &b, r, 1.0),
                 None => letter(self.p, &self.c, &self.st.app_name(k), r),
             },
         }
@@ -397,28 +441,79 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
 }
 
+const FAINT: f32 = 1.3;
+const PLATE: (f32, f32) = (0.26, 0.17);
+
+fn icon(p: &Painter, c: &Palette, b: &Bitmap, r: Rect, opacity: f32) {
+    if b.shade().is_some_and(|s| s.contrast(c.solid) < FAINT) {
+        p.fill(r, r.h * PLATE.0, c.text.alpha(opacity));
+        return p.image_fit(b, r.inset(r.w * PLATE.1, r.h * PLATE.1), opacity);
+    }
+    p.image_fit(b, r, opacity);
+}
 pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.fill(r, r.h * 0.26, c.track);
     let l: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
-pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
-    match d {
-        Drawn::Icon(b, o) => p.image_fit(b, r, *o),
-        Drawn::Letter(n) => letter(p, c, n, r),
-        Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point.
-        Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+const MARK: f32 = 0.72;
+
+const PANE: [Step; 10] = [
+    Step::Line(7.65, 0.0),
+    Step::Curve((8.37, 0.0), (8.59, 0.54), (8.23, 1.34)),
+    Step::Curve((7.71, 2.52), (7.3, 3.69), (7.2, 4.84)),
+    Step::Curve((7.1, 5.99), (7.3, 7.11), (7.72, 8.22)),
+    Step::Curve((8.0, 8.96), (7.78, 9.7), (7.08, 9.98)),
+    Step::Curve((6.04, 10.4), (5.01, 10.6), (4.01, 10.5)),
+    Step::Curve((3.01, 10.4), (2.03, 9.99), (1.06, 9.47)),
+    Step::Curve((0.42, 9.11), (0.0, 8.37), (0.0, 7.65)),
+    Step::Line(0.0, 5.5),
+    Step::Curve((0.0, 2.2), (2.2, 0.0), (5.5, 0.0)),
+];
+const PANE_START: (f32, f32) = (5.5, 0.0);
+const PANE_SQUARE: f32 = 20.0;
+
+pub fn mark(p: &Painter, c: &Palette, r: Rect) {
+    let k = r.w / PANE_SQUARE;
+    for quarter in 0..4 {
+        let at = |(x, y): (f32, f32)| {
+            let (x, y) = (0..quarter).fold((x, y), |(x, y), _| (PANE_SQUARE - y, x));
+            (r.x + x * k, r.y + y * k)
+        };
+        let steps = PANE.map(|s| match s {
+            Step::Line(x, y) => {
+                let (x, y) = at((x, y));
+                Step::Line(x, y)
             }
-        }
+            Step::Curve(a, b, to) => Step::Curve(at(a), at(b), at(to)),
+        });
+        p.shape(at(PANE_START), &steps, c.accent);
     }
 }
 
+pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
+    match d {
+        Drawn::Icon(b, o) => icon(p, c, b, r, *o),
+        Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Mark => mark(p, c, r.center(r.h * MARK, r.h * MARK)),
+    }
+}
+
+#[cfg(test)]
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let gap = if smooth_core::i18n::decimal_comma() { ' ' } else { ',' };
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(gap);
+        }
+        out.push(c);
+    }
+    out
+}
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
     let n = n as f64;
@@ -430,4 +525,13 @@ pub fn bytes(n: u64) -> String {
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
     format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn big_numbers_are_readable() {
+        assert_eq!([0, 999, 1000, 2_504_536].map(thousands), ["0", "999", "1,000", "2,504,536"]);
+    }
 }
