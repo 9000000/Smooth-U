@@ -53,21 +53,18 @@ pub struct Gfx {
     cutter: OnceCell<CompositionEffectFactory>,
 }
 
-/// Painting happens on the processor: a page is a few milliseconds of work, once, and every
-/// movement after that belongs to the system compositor. A device on the graphics card paints no
-/// faster and costs some 80 MB of driver memory, a dozen threads, and on laptops an awake card.
-fn d3d_device() -> Result<ID3D11Device> {
-    unsafe {
+// DWM animates the composed visuals. Use the default hardware adapter for
+// Direct2D page drawing as well, falling back if any interop step fails.
+fn graphics_device<T>(factory: &ID2D1Factory1, bind: impl Fn(&ID2D1Device) -> Result<T>) -> Result<(ID3D11Device, ID2D1Device, T)> {
+    let create = |kind| unsafe {
         let mut dev = None;
-        let mut last = Error::empty();
-        for kind in [D3D_DRIVER_TYPE_WARP, D3D_DRIVER_TYPE_HARDWARE] {
-            match D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, None) {
-                Ok(()) => break,
-                Err(e) => last = e,
-            }
-        }
-        dev.ok_or(last)
-    }
+        D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, None)?;
+        let d3d = dev.ok_or_else(|| Error::from(E_FAIL))?;
+        let d2d = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
+        let linked = bind(&d2d)?;
+        Ok::<_, Error>((d3d, d2d, linked))
+    };
+    create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))
 }
 
 impl Gfx {
@@ -76,9 +73,8 @@ impl Gfx {
         unsafe {
             let compositor = open_compositor().or_else(|_| Compositor::new())?;
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let d3d = d3d_device()?;
-            let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
-            let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
+            let bridge = compositor.cast::<ICompositorInterop>()?;
+            let (d3d, device, surfaces) = graphics_device(&factory, |d| bridge.CreateGraphicsDevice(d))?;
             Ok(Rc::new(Gfx {
                 compositor,
                 shared: Rc::new(Shared::new(&factory)?),
@@ -109,9 +105,8 @@ impl Gfx {
                 return false;
             }
             let made = (|| -> Result<()> {
-                let d3d = d3d_device()?;
-                let device = self.factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
-                self.surfaces.cast::<ICompositionGraphicsDeviceInterop>()?.SetRenderingDevice(&device)?;
+                let bridge = self.surfaces.cast::<ICompositionGraphicsDeviceInterop>()?;
+                let (d3d, device, ()) = graphics_device(&self.factory, |d| bridge.SetRenderingDevice(d))?;
                 *self.d3d.borrow_mut() = d3d;
                 *self.device.borrow_mut() = device;
                 Ok(())

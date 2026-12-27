@@ -652,3 +652,5 @@ The thin rainbow at the edge = Duha na okraji
 Waiting for the separate SmoothScroll to close. = Čekám na ukončení SmoothScroll.
 Where = Rozsah
 Works in = Funguje v
+Glass resolution = Rozlišení skla
+Lower for smoother motion = Snižte pro plynulejší pohyb

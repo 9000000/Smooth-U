@@ -652,3 +652,5 @@ The thin rainbow at the edge = Szivárvány a szélen
 Waiting for the separate SmoothScroll to close. = Várakozás a SmoothScroll bezárására.
 Where = Hatókör
 Works in = Érvényes itt
+Glass resolution = Üveg felbontása
+Lower for smoother motion = Csökkentse a simább mozgásért

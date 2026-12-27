@@ -2335,7 +2335,7 @@ impl App {
 
     /// Change the settings and do whatever follows from the change.
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
-        let was = self.st.cfg.clone();
+        let mut was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.st.cfg.repair();
         let now = self.st.cfg.clone();
@@ -2344,6 +2344,19 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        // Lens-only edits don't affect fonts, layout or the palette. Coalesce
+        // the expensive rebuild until the knob stops moving. Paint the
+        // settings slider immediately without repainting every island.
+        was.look.blur = now.look.blur;
+        was.look.fringe = now.look.fringe;
+        was.look.flex = now.look.flex;
+        was.look.bend = now.look.bend;
+        was.look.glass_resolution = now.look.glass_resolution;
+        if was == now {
+            self.dirty |= topic::VIEW;
+            self.later(Tick::Restyle, 70);
+            return;
+        }
         if was.scroll != now.scroll {
             self.glide();
         }

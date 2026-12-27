@@ -654,3 +654,5 @@ The thin rainbow at the edge = 調整邊緣的彩虹色帶
 Waiting for the separate SmoothScroll to close. = 正在等待獨立的 SmoothScroll 結束。
 Where = 適用範圍
 Works in = 生效範圍
+Glass resolution = 玻璃背景解析度
+Lower for smoother motion = 降低比例可讓動畫更流暢，不影響文字和圖示

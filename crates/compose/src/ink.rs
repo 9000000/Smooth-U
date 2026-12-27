@@ -1,4 +1,4 @@
-use crate::desktop::{Inks, Patch, Scene, Seen, SHRINK};
+use crate::desktop::{Inks, Patch, Scene, Seen};
 use crate::effect::{source, Effect};
 use windows::core::*;
 use windows::UI::Composition::*;
@@ -21,7 +21,7 @@ pub(crate) struct Ink {
 
 impl Ink {
     pub fn new(c: &Compositor, (scene, inks): (&Scene, &Inks), more: f32, [bright, dark]: [&ContainerVisual; 2], shape: impl Fn(&HSTRING) -> Result<ExpressionAnimation>) -> Result<Ink> {
-        let Patch { clear, origin: [x, y], size: [w, h], seen } = scene.even(c, inks, more, &shape)?;
+        let Patch { clear, origin: [x, y], size: [w, h], seen, shrink, .. } = scene.even(c, inks, more, &shape)?;
         let size = shape(&HSTRING::from(format!("Vector2({w}, {h})")))?;
         let sheet = c.CreateSpriteVisual()?;
         sheet.SetBrush(&clear)?;
@@ -31,9 +31,9 @@ impl Ink {
         even.StartAnimation(h!("SourceSize"), &size)?;
         let behind = c.CreateSurfaceBrushWithSurface(&even)?;
         crate::gfx::lay(&behind)?;
-        behind.SetScale(Vector2 { X: SHRINK, Y: SHRINK })?;
+        behind.SetScale(Vector2 { X: shrink, Y: shrink })?;
         let (left, top) = (format!("(g.px - g.w * g.ax - {more})"), format!("(g.py - g.h * g.ay - {more})"));
-        behind.StartAnimation(h!("Offset"), &shape(&HSTRING::from(format!("Vector2({SHRINK} * {x} - {left}, {SHRINK} * {y} - {top})")))?)?;
+        behind.StartAnimation(h!("Offset"), &shape(&HSTRING::from(format!("Vector2({shrink} * {x} - {left}, {shrink} * {y} - {top})")))?)?;
 
         let part = |held: &ContainerVisual, mask: &CompositionEffectFactory| -> Result<LayerVisual> {
             let brush = mask.CreateBrush()?;

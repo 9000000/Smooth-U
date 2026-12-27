@@ -651,3 +651,5 @@ The thin rainbow at the edge = Cienka tęcza na krawędzi
 Waiting for the separate SmoothScroll to close. = Czekam, aż osobny SmoothScroll się zamknie.
 Where = Gdzie
 Works in = Działa w
+Glass resolution = Rozdzielczość szkła
+Lower for smoother motion = Obniż dla płynniejszego ruchu

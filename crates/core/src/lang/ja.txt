@@ -654,3 +654,5 @@ The thin rainbow at the edge = 端の虹色の帯
 Waiting for the separate SmoothScroll to close. = SmoothScroll の終了を待っています。
 Where = 対象
 Works in = 使用するアプリ
+Glass resolution = ガラス背景の解像度
+Lower for smoother motion = 低くすると動きが滑らかになります

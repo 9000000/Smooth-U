@@ -61,10 +61,24 @@ impl Overlay {
         area(glass.map(|g| (g.shape(now).rect, g.target().rect)), self.scale, self.style.amount.bend, (self.m.w as f32, self.m.h as f32))
     }
     pub(super) fn uncovered(&self, now: Instant) -> bool {
-        self.behind_at.is_some() && self.desktop.as_ref().is_some_and(|d| self.glass(now).is_some_and(|g| !d.covers(g)))
+        self.behind_at.is_some() && self.desktop.as_ref().is_some_and(|d| !d.is_live() && self.glass(now).is_some_and(|g| !d.covers(g)))
     }
     pub(super) fn look_behind(&mut self, now: Instant) {
         let gone = self.suspended || (self.side == Side::Gone && self.hide_at.is_none());
+        // Live surfaces already follow every DWM present. Only window membership
+        // and geometry need CPU work. The occasional rescan covers missed events.
+        if let Some(d) = self.desktop.as_mut().filter(|d| d.is_live()) {
+            if gone {
+                d.rest();
+                self.behind_at = None;
+            } else {
+                let screen = rect(self.m.x as f32, self.m.y as f32, self.m.w as f32, self.m.h as f32);
+                d.show(&wins::beneath(self.show, screen));
+                self.pictured = now;
+                self.behind_at = Some(now + if self.economy { Duration::from_millis(900) } else { Duration::from_millis(500) });
+            }
+            return;
+        }
         let moving = now < self.moved + HOLD || self.surfaces().any(|s| s.glass.moving(now));
         let need = self.glass(now);
         let growing = moving || !self.leaving.is_empty();

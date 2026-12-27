@@ -226,6 +226,7 @@ pub struct Painter<'a> {
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
+    solid: OnceCell<ID2D1SolidColorBrush>,
 }
 
 fn c(v: Color) -> D2D1_COLOR_F {
@@ -244,7 +245,7 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], solid: OnceCell::new() }
     }
     pub fn shared(&self) -> &'a Shared {
         &self.gfx.shared
@@ -257,7 +258,15 @@ impl<'a> Painter<'a> {
         a.x < self.seen.right() && a.right() > self.seen.x && a.y < self.seen.bottom() && a.bottom() > self.seen.y
     }
     fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
-        unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
+        unsafe {
+            if let Some(b) = self.solid.get() {
+                b.SetColor(&c(col));
+                return Some(b.clone());
+            }
+            let brush = self.dc.CreateSolidColorBrush(&c(col), None).ok()?;
+            let _ = self.solid.set(brush.clone());
+            Some(brush)
+        }
     }
     fn gradient(&self, stops: &[(f32, Color)], a: (f32, f32), b: (f32, f32)) -> Option<ID2D1LinearGradientBrush> {
         unsafe {

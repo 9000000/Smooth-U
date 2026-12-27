@@ -655,3 +655,5 @@ The thin rainbow at the edge = Arco-íris na borda
 Waiting for the separate SmoothScroll to close. = Aguardando o fechamento do SmoothScroll.
 Where = Escopo
 Works in = Ativo em
+Glass resolution = Resolução do vidro
+Lower for smoother motion = Reduza para animações mais fluidas

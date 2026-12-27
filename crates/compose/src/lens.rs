@@ -90,7 +90,12 @@ pub(crate) struct Refraction {
     _seen: Seen,
 }
 
+// Effect factories are immutable and compositor-specific. Reuse shaders
+// between islands and newly opened menus, never the animated brushes.
+pub(crate) type BlurCache = std::rc::Rc<std::cell::RefCell<Vec<(usize, u32, CompositionEffectFactory)>>>;
 struct Ring<'a> {
+    shrink: f32,
+    cache: BlurCache,
     c: &'a Compositor,
     shape: &'a CompositionPropertySet,
     thick: CompositionPropertySet,
@@ -111,17 +116,18 @@ impl Ring<'_> {
         round.StartAnimation(h!("CornerRadius"), &self.expr(format!("Max(Vector2(b.r, b.r) - b.deep * {from}, Vector2(0, 0))"))?)?;
         self.c.CreateGeometricClipWithGeometry(&round)
     }
-    fn stack(&self, cut: &Cut, clips: &[CompositionGeometricClip], patch: &Patch, hue: &Hue, rings: Range<usize>) -> Result<ContainerVisual> {
+    fn stack(&self, cut: &Cut, clips: &[CompositionGeometricClip], background: &CompositionBrush, hue: &Hue, rings: Range<usize>) -> Result<ContainerVisual> {
         let stack = self.c.CreateContainerVisual()?;
+        let shrink = self.shrink;
         let bends = hue.bends(self.amount);
         for i in rings.clone() {
             let middle = cut.middle(i);
             let (ring, seen) = (self.c.CreateContainerVisual()?, self.c.CreateSpriteVisual()?);
             ring.SetRelativeSizeAdjustment(WHOLE)?;
             seen.SetRelativeSizeAdjustment(WHOLE)?;
-            seen.SetBrush(&patch.clear)?;
+            seen.SetBrush(background)?;
             let f = format!("(b.half - {middle} * b.deep) / (b.half - {} * b.deep)", middle - bends * bend(middle));
-            seen.StartAnimation(h!("Scale.XY"), &self.expr(format!("Vector2({SHRINK}, {SHRINK}) * {f}"))?)?;
+            seen.StartAnimation(h!("Scale.XY"), &self.expr(format!("Vector2({shrink}, {shrink}) * {f}"))?)?;
             seen.StartAnimation(h!("Offset.XY"), &self.expr(format!("b.half + b.from * {f}"))?)?;
             ring.Children()?.InsertAtTop(&seen)?;
             if !i.is_multiple_of(COARSE) && i != rings.start && i < cut.rings {
@@ -136,15 +142,29 @@ impl Ring<'_> {
     }
     fn soft(&self, stacks: &[(&Hue, ContainerVisual)], unit: f32, soft: f32) -> Result<SpriteVisual> {
         let (c, spare) = (self.c, SPARE * unit * soft);
-        let size = self.expr(format!("Vector2(Ceil((g.w + {0}) / {SHRINK} / {STEP}) * {STEP}, Ceil((g.h + {0}) / {SHRINK} / {STEP}) * {STEP})", spare * 2.0))?;
-        let joined = match stacks {
-            [one] => source(one.0.name)?,
-            _ => Effect::sum(stacks.iter().map(|(h, _)| Effect::only(source(h.name)?, h.share, stacks.len()).cast()).collect::<Result<_>>()?).cast()?,
+        let shrink = self.shrink;
+        let size = self.expr(format!("Vector2(Ceil((g.w + {0}) / {shrink} / {STEP}) * {STEP}, Ceil((g.h + {0}) / {shrink} / {STEP}) * {STEP})", spare * 2.0))?;
+        let radius = SOFTEN * unit * soft / shrink;
+        let mut cache = self.cache.borrow_mut();
+        let brush = if let Some((_, _, factory)) = cache.iter().find(|(n, r, _)| *n == stacks.len() && *r == radius.to_bits()) {
+            factory.CreateBrush()?
+        } else {
+            let joined = match stacks {
+                [one] => source(one.0.name)?,
+                _ => Effect::sum(stacks.iter().map(|(h, _)| Effect::only(source(h.name)?, h.share, stacks.len()).cast()).collect::<Result<_>>()?).cast()?,
+            };
+            let factory = c.CreateEffectFactory(&Effect::blur(joined, radius))?;
+            let brush = factory.CreateBrush()?;
+            if cache.len() >= 6 {
+                cache.remove(0);
+            }
+            cache.push((stacks.len(), radius.to_bits(), factory));
+            brush
         };
-        let brush = c.CreateEffectFactory(&Effect::blur(joined, SOFTEN * unit * soft / SHRINK))?.CreateBrush()?;
+        drop(cache);
         for (hue, rings) in stacks {
-            rings.SetScale(Vector3 { X: 1.0 / SHRINK, Y: 1.0 / SHRINK, Z: 1.0 })?;
-            rings.SetOffset(Vector3 { X: spare / SHRINK, Y: spare / SHRINK, Z: 0.0 })?;
+            rings.SetScale(Vector3 { X: 1.0 / shrink, Y: 1.0 / shrink, Z: 1.0 })?;
+            rings.SetOffset(Vector3 { X: spare / shrink, Y: spare / shrink, Z: 0.0 })?;
             let room = c.CreateContainerVisual()?;
             room.Children()?.InsertAtTop(rings)?;
             room.StartAnimation(h!("Size"), &size)?;
@@ -157,7 +177,7 @@ impl Ring<'_> {
         }
         let sheet = c.CreateSpriteVisual()?;
         sheet.SetBrush(&brush)?;
-        sheet.SetScale(Vector3 { X: SHRINK, Y: SHRINK, Z: 1.0 })?;
+        sheet.SetScale(Vector3 { X: shrink, Y: shrink, Z: 1.0 })?;
         sheet.SetOffset(Vector3 { X: -spare, Y: -spare, Z: 0.0 })?;
         sheet.StartAnimation(h!("Size"), &size)?;
         Ok(sheet)
@@ -166,7 +186,8 @@ impl Ring<'_> {
 
 impl Refraction {
     pub fn new(c: &Compositor, shape: &CompositionPropertySet, patch: Patch, unit: f32, amount: Amount) -> Result<Refraction> {
-        let r = Ring { c, shape, thick: c.CreatePropertySet()?, amount };
+        let shrink = patch.shrink;
+        let r = Ring { shrink, cache: patch.blur_cache.clone(), c, shape, thick: c.CreatePropertySet()?, amount };
         r.thick.InsertScalar(h!("t"), 1.0)?;
         r.thick.InsertScalar(h!("r"), 0.0)?;
         for name in [h!("half"), h!("deep"), h!("from")] {
@@ -174,14 +195,31 @@ impl Refraction {
         }
         let [x, y] = &patch.origin;
         let thick = format!("Min(Min({unit}, Min(g.w, g.h) * {}) * g.k, Min(g.w, g.h) * {})", SHARE / BAND, MOST / BAND);
-        let from = format!("Vector2({SHRINK} * {x} - g.px + g.w * (g.ax - 0.5), {SHRINK} * {y} - g.py + g.h * (g.ay - 0.5))");
+        let from = format!("Vector2({shrink} * {x} - g.px + g.w * (g.ax - 0.5), {shrink} * {y} - g.py + g.h * (g.ay - 0.5))");
         for (name, e) in [(h!("t"), thick.as_str()), (h!("r"), "Min(g.r, g.h / 2)"), (h!("half"), "Vector2(g.w / 2, g.h / 2)"), (h!("deep"), "Vector2(b.t, b.t)"), (h!("from"), &from)] {
             r.thick.StartAnimation(name, &r.expr(e)?)?;
         }
 
         let [w, h] = &patch.size;
         let size = r.expr(format!("Vector2({w}, {h})"))?;
-        let cut = Cut::new(amount.bend);
+        let mut cut = Cut::new(amount.bend);
+        // No extra refraction slices for sub-pixel edges at lower resolutions.
+        cut.rings = if amount.bend == 0. { 1 } else { ((cut.rings as f32 * SHRINK / shrink).round() as usize).max(6) };
+        // The colour and wallpaper blend is identical for every slice and
+        // colour channel. Keep one live compositor surface per glass, in
+        // patch coordinates. No frame copies or CPU timers are involved.
+        let shared = || -> Result<CompositionBrush> {
+            let sheet = c.CreateSpriteVisual()?;
+            sheet.SetBrush(&patch.clear)?;
+            sheet.StartAnimation(h!("Size"), &size)?;
+            let live = c.CreateVisualSurface()?;
+            live.SetSourceVisual(&sheet)?;
+            live.StartAnimation(h!("SourceSize"), &size)?;
+            let brush = c.CreateSurfaceBrushWithSurface(&live)?;
+            brush.SetStretch(CompositionStretch::Fill)?;
+            brush.cast()
+        };
+        let background = if shrink > SHRINK && cut.rings > 1 { shared().or_else(|_| patch.clear.cast())? } else { patch.clear.cast()? };
         let clips = (1..=cut.rings).map(|i| r.clip(cut.edge(i))).collect::<Result<Vec<_>>>()?;
         let visual = c.CreateContainerVisual()?;
         visual.StartAnimation(h!("Offset"), &r.expr("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)")?)?;
@@ -192,7 +230,7 @@ impl Refraction {
             }
             let mut stacks = vec![];
             for hue in hues {
-                let stack = r.stack(&cut, &clips, &patch, hue, rings.clone())?;
+                let stack = r.stack(&cut, &clips, &background, hue, rings.clone())?;
                 stack.StartAnimation(h!("Size"), &size)?;
                 stacks.push((hue, stack));
             }

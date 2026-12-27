@@ -293,7 +293,8 @@ impl Overlay {
             Some(b) => Backdrop::Wallpaper(self.paper(b, liquid.then_some(st.pal.haze))?),
             None => Backdrop::Live,
         };
-        let kept = self.desktop.take().filter(|d| liquid && d.lasts());
+        let divisor = st.cfg.look.glass_resolution.divisor();
+        let kept = self.desktop.take().filter(|d| liquid && d.lasts() && d.divisor() == divisor);
         let backdrop = if liquid {
             let wall = if let Backdrop::Wallpaper(b) = &backdrop { Some(b) } else { None };
             let size = (self.m.w as f32, self.m.h as f32);
@@ -303,7 +304,8 @@ impl Overlay {
                 None => {
                     self.stirred = Instant::now();
                     self.behind_at = Some(self.stirred);
-                    Desktop::new(&self.gfx, self.show, size, wall, plain, haze).and_then(Desktop::live).or_else(|_| Desktop::new(&self.gfx, self.show, size, wall, plain, haze))
+                    let create = || Desktop::scaled(&self.gfx, self.show, size, wall, plain, haze, divisor);
+                    create().and_then(Desktop::live).or_else(|_| create())
                 }
             };
             if let Ok(desktop) = desktop {
@@ -1008,7 +1010,10 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
-            self.stir();
+            if let Some(d) = self.desktop.as_mut() {
+                d.rest();
+                self.behind_at = None;
+            }
             win::visible(self.show, false);
         }
         soon(self.hide_at);

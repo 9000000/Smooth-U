@@ -651,3 +651,5 @@ The thin rainbow at the edge = Радуга на краю
 Waiting for the separate SmoothScroll to close. = Ожидание закрытия SmoothScroll.
 Where = Область
 Works in = Работает в
+Glass resolution = Разрешение стекла
+Lower for smoother motion = Уменьшите для плавности анимации

@@ -50,6 +50,17 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid, Liquid });
+choice!(GlassResolution { Balanced, Original, Fast, Economy });
+impl GlassResolution {
+    pub fn divisor(self) -> u32 {
+        match self {
+            Self::Original => 3,
+            Self::Balanced => 4,
+            Self::Fast => 5,
+            Self::Economy => 6,
+        }
+    }
+}
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -177,6 +188,7 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    pub glass_resolution: GlassResolution,
     /// 0 (nothing) – 0.95 (nearly solid).
     pub tint: f32,
     pub blur: f32,
@@ -380,6 +392,7 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            glass_resolution: GlassResolution::default(),
             tint: 0.62,
             blur: 1.,
             bend: 1.,

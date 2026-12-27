@@ -654,3 +654,5 @@ The thin rainbow at the edge = Kenardaki gökkuşağı
 Waiting for the separate SmoothScroll to close. = SmoothScroll'un kapanması bekleniyor.
 Where = Kapsam
 Works in = Geçerli olduğu yer
+Glass resolution = Cam çözünürlüğü
+Lower for smoother motion = Daha akıcı hareket için azaltın

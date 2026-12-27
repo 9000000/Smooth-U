@@ -654,3 +654,5 @@ The thin rainbow at the edge = Arcoíris del borde
 Waiting for the separate SmoothScroll to close. = Esperando el cierre de SmoothScroll.
 Where = Ámbito
 Works in = Activo en
+Glass resolution = Resolución del cristal
+Lower for smoother motion = Reduce para animaciones más fluidas

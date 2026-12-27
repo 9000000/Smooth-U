@@ -88,6 +88,7 @@ struct Picture {
 }
 
 struct Sight {
+    shrink: f32,
     nothing: ICompositionSurface,
     picture: Option<Picture>,
     brushes: Vec<CompositionSurfaceBrush>,
@@ -99,7 +100,7 @@ impl Sight {
     fn put(&self, brush: &CompositionSurfaceBrush) -> Result<()> {
         let Some(p) = &self.picture else { return brush.SetSurface(&self.nothing) };
         brush.SetScale(Vector2 { X: p.scale, Y: p.scale })?;
-        brush.SetTransformMatrix(Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: p.from.0 / SHRINK, M32: p.from.1 / SHRINK })?;
+        brush.SetTransformMatrix(Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: p.from.0 / self.shrink, M32: p.from.1 / self.shrink })?;
         brush.SetSurface(&p.surface)
     }
     fn change(&mut self, picture: Option<Picture>) -> Result<()> {
@@ -126,6 +127,8 @@ impl Drop for Seen {
 
 #[derive(Clone)]
 pub struct Scene {
+    shrink: f32,
+    blur_cache: lens::BlurCache,
     sight: Rc<RefCell<Sight>>,
     ground: Option<Ground>,
     size: Vector2,
@@ -145,6 +148,8 @@ pub(crate) struct Inks {
 }
 
 pub struct Patch {
+    pub(crate) shrink: f32,
+    pub(crate) blur_cache: lens::BlurCache,
     pub clear: CompositionEffectBrush,
     pub origin: [String; 2],
     pub size: [String; 2],
@@ -158,7 +163,7 @@ fn mirrored(name: &HSTRING) -> Result<IGraphicsEffectSource> {
     Effect::mirror(source(name)?).cast()
 }
 
-fn look(c: &Compositor, plain: Option<Color>, haze: Haze) -> Result<Looks> {
+fn look(c: &Compositor, plain: Option<Color>, haze: Haze, shrink: f32) -> Result<Looks> {
     let windows = mirrored(WINDOWS)?;
     let (tone, boost) = (haze.tone(), haze.boost());
     let windows = if haze.dark { Effect::tone(Effect::saturation(windows, boost).cast()?, tone) } else { Effect::saturation(Effect::tone(windows, tone).cast()?, boost) };
@@ -169,7 +174,7 @@ fn look(c: &Compositor, plain: Option<Color>, haze: Haze) -> Result<Looks> {
     let clear = Effect::over(ground, windows.cast()?);
     let inks = |turns| -> Result<Inks> {
         let [bright, dark] = ink::masks(c, turns)?;
-        Ok(Inks { even: c.CreateEffectFactory(&Effect::blur(clear.cast()?, EVEN))?, bright, dark })
+        Ok(Inks { even: c.CreateEffectFactory(&Effect::blur(clear.cast()?, EVEN * SHRINK / shrink))?, bright, dark })
     };
     Ok(Looks { inks: haze.turns.map(inks).transpose()?, clear: c.CreateEffectFactory(&clear)? })
 }
@@ -201,11 +206,12 @@ impl Scene {
         self.part(c, &inks.even, EVEN * SHRINK * 3.0 + more, shape)
     }
     fn part(&self, c: &Compositor, look: &CompositionEffectFactory, reach: f32, shape: impl Fn(&HSTRING) -> Result<ExpressionAnimation>) -> Result<Patch> {
-        let margin = (reach / SHRINK).ceil() + 1.0;
+        let shrink = self.shrink;
+        let margin = (reach / shrink).ceil() + 1.0;
         let sides = [("px", "w", "ax", self.size.X), ("py", "h", "ay", self.size.Y)];
         let near = |i: usize| format!("(g.{} - g.{} * g.{})", sides[i].0, sides[i].1, sides[i].2);
-        let origin = [0, 1].map(|i| format!("(Floor({} / {SHRINK}) - {margin})", near(i)));
-        let whole = sides.map(|(_, side, ..)| format!("(Ceil(g.{side} / {SHRINK} / {STEP}) * {STEP} + {})", margin * 2.0 + 1.0));
+        let origin = [0, 1].map(|i| format!("(Floor({} / {shrink}) - {margin})", near(i)));
+        let whole = sides.map(|(_, side, ..)| format!("(Ceil(g.{side} / {shrink} / {STEP}) * {STEP} + {})", margin * 2.0 + 1.0));
 
         let aim = |b: &CompositionSurfaceBrush| -> Result<()> {
             crate::gfx::lay(b)?;
@@ -225,11 +231,12 @@ impl Scene {
         sight.put(&windows)?;
         sight.brushes.push(windows.clone());
         let seen = Seen { sight: self.sight.clone(), brush: windows };
-        Ok(Patch { clear, origin, size: whole, seen })
+        Ok(Patch { shrink, blur_cache: self.blur_cache.clone(), clear, origin, size: whole, seen })
     }
 }
 
 struct Flat {
+    shrink: f32,
     stage: ContainerVisual,
     next: Option<(IAsyncOperation<ICompositionSurface>, Rect)>,
     last: Option<Rect>,
@@ -258,23 +265,40 @@ pub fn pictures() -> u64 {
 
 impl Desktop {
     pub fn new(gfx: &Rc<Gfx>, win: isize, size: (f32, f32), wall: Option<&CompositionBrush>, plain: Color, haze: Haze) -> Result<Desktop> {
+        Self::scaled(gfx, win, size, wall, plain, haze, 3)
+    }
+    pub fn is_live(&self) -> bool {
+        self.flat.is_none()
+    }
+    pub fn divisor(&self) -> u32 {
+        self.scene.shrink as u32
+    }
+    pub fn scaled(gfx: &Rc<Gfx>, win: isize, size: (f32, f32), wall: Option<&CompositionBrush>, plain: Color, haze: Haze, divisor: u32) -> Result<Desktop> {
+        let shrink = divisor.clamp(3, 6) as f32;
         let c = &gfx.compositor;
-        let small = Vector2 { X: (size.0 / SHRINK).ceil(), Y: (size.1 / SHRINK).ceil() };
+        let small = Vector2 { X: (size.0 / shrink).ceil(), Y: (size.1 / shrink).ceil() };
         let windows = c.CreateContainerVisual()?;
         windows.SetSize(Vector2 { X: size.0, Y: size.1 })?;
         windows.SetScale(Vector3 { X: DETAIL, Y: DETAIL, Z: 1.0 })?;
-        let flat = Flat { stage: c.CreateContainerVisual()?, next: None, last: None, old: false };
+        let flat = Flat { shrink, stage: c.CreateContainerVisual()?, next: None, last: None, old: false };
         flat.stage.Children()?.InsertAtTop(&windows)?;
 
         let ground = floor(wall, small)?;
         let bare = ground.is_none().then_some(plain);
-        let looks = look(c, bare, haze)?;
+        let looks = look(c, bare, haze, shrink)?;
         Ok(Desktop {
             gfx: gfx.clone(),
             win: HWND(win as _),
             windows,
             flat: Some(flat),
-            scene: Scene { sight: Rc::new(RefCell::new(Sight { nothing: gfx.nothing()?, picture: None, brushes: vec![], waits: true, veiled: vec![] })), ground, size: small, looks },
+            scene: Scene {
+                shrink,
+                blur_cache: Default::default(),
+                sight: Rc::new(RefCell::new(Sight { shrink, nothing: gfx.nothing()?, picture: None, brushes: vec![], waits: true, veiled: vec![] })),
+                ground,
+                size: small,
+                looks,
+            },
             worn: (bare, haze),
             device: gfx.generation(),
             since: None,
@@ -293,7 +317,7 @@ impl Desktop {
         let worn = (ground.is_none().then_some(plain), haze);
         if worn != self.worn {
             let c = &self.gfx.compositor;
-            self.scene.looks = look(c, worn.0, haze)?;
+            self.scene.looks = look(c, worn.0, haze, self.scene.shrink)?;
             self.worn = worn;
         }
         self.scene.ground = ground;
@@ -344,7 +368,7 @@ impl Desktop {
     fn direct(&mut self) -> Result<()> {
         let Some(flat) = self.flat.take() else { return Ok(()) };
         flat.stage.Children()?.RemoveAll()?;
-        self.windows.SetScale(Vector3 { X: 1.0 / SHRINK, Y: 1.0 / SHRINK, Z: 1.0 })?;
+        self.windows.SetScale(Vector3 { X: 1.0 / self.scene.shrink, Y: 1.0 / self.scene.shrink, Z: 1.0 })?;
         self.windows.SetOffset(Vector3::default())?;
         let c = &self.gfx.compositor;
         let (whole, live) = (c.CreateContainerVisual()?, c.CreateVisualSurface()?);
@@ -412,7 +436,7 @@ impl Flat {
         if let Some((op, seen)) = &self.next {
             match op.Status()? {
                 AsyncStatus::Started => return Ok(true),
-                AsyncStatus::Completed => sight.borrow_mut().change(Some(Picture { surface: op.GetResults()?, scale: 1.0 / (SHRINK * DETAIL), from: (seen.x, seen.y) }))?,
+                AsyncStatus::Completed => sight.borrow_mut().change(Some(Picture { surface: op.GetResults()?, scale: 1.0 / (self.shrink * DETAIL), from: (seen.x, seen.y) }))?,
                 _ => return Err(op.ErrorCode()?.into()),
             }
             self.next = None;

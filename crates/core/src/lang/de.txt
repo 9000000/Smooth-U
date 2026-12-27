@@ -652,3 +652,5 @@ The thin rainbow at the edge = Regenbogensaum am Rand
 Waiting for the separate SmoothScroll to close. = Warte auf das Beenden von SmoothScroll.
 Where = Bereich
 Works in = Aktiv in
+Glass resolution = Glasauflösung
+Lower for smoother motion = Für flüssigere Animationen senken

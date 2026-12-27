@@ -651,3 +651,5 @@ The thin rainbow at the edge = Arcobaleno sul bordo
 Waiting for the separate SmoothScroll to close. = Attendo la chiusura di SmoothScroll.
 Where = Ambito
 Works in = Attivo in
+Glass resolution = Risoluzione del vetro
+Lower for smoother motion = Riduci per animazioni più fluide

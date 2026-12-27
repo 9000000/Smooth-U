@@ -655,3 +655,5 @@ The thin rainbow at the edge = Cầu vồng ở cạnh
 Waiting for the separate SmoothScroll to close. = Đang đợi SmoothScroll đóng.
 Where = Phạm vi
 Works in = Áp dụng cho
+Glass resolution = Độ phân giải kính
+Lower for smoother motion = Giảm để chuyển động mượt hơn

@@ -337,6 +337,7 @@ fn rows(l: &mut List, p: Page) {
             }
             let liquid = cfg.look.glass == Glass::Liquid;
             if liquid {
+                l.pick(tr("Glass resolution"),tr("Lower for smoother motion"), picks!(cfg.look.glass_resolution, look.glass_resolution; "33.3%" => GlassResolution::Original, "25%" => GlassResolution::Balanced, "20%" => GlassResolution::Fast, "16.7%" => GlassResolution::Economy));
                 l.knob(tr("Blur"), tr("How soft things look behind the text"), Knob::Blur);
                 l.knob(tr("Edge"), tr("How strongly the edge bends what is behind it"), Knob::Bend);
                 l.knob(tr("Colour fringe"), tr("The thin rainbow at the edge"), Knob::Fringe);

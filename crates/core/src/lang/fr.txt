@@ -652,3 +652,5 @@ The thin rainbow at the edge = Arc-en-ciel au bord
 Waiting for the separate SmoothScroll to close. = En attente de la fermeture de SmoothScroll.
 Where = Portée
 Works in = Actif dans
+Glass resolution = Résolution du verre
+Lower for smoother motion = Réduire pour fluidifier les animations
