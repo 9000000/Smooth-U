@@ -72,6 +72,7 @@ fn same_track(obj: &Value, req: &Request) -> bool {
         names.any(|name| artist_matches(name, &req.artist))
     }
 }
+#[cfg(test)]
 pub(super) fn duration(t: &Track) -> Option<f64> {
     let req = Request { app: t.app.clone(), title: t.title.clone(), artist: t.artist.clone(), online: false };
     if req.artist.is_empty() || req.title.is_empty() {
@@ -97,6 +98,7 @@ pub(super) fn duration(t: &Track) -> Option<f64> {
     let songs = rows.iter().filter_map(|row| serde_json::from_str::<Value>(row.first()?).ok()).collect::<Vec<_>>();
     unique_duration(songs.iter(), &req)
 }
+#[cfg(test)]
 fn unique_duration<'a>(songs: impl Iterator<Item = &'a Value>, req: &Request) -> Option<f64> {
     let mut times = songs.filter(|v| same_track(v, req)).filter_map(|v| v["duration"].as_u64().or_else(|| v["dt"].as_u64())).filter(|v| (1000..=86400000).contains(v));
     let first = times.next()?;

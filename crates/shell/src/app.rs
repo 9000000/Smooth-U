@@ -556,15 +556,12 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
-        // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Clock));
+        // Only the countdown needs a repaint every second.
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
-            self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
@@ -599,7 +596,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Clock)) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER;
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -1006,12 +1003,6 @@ impl App {
             }
             Msg::PlaybackFailed => self.say(tr("Now playing"), tr("Player control unavailable")),
             Msg::Track(t) => {
-                if matches!(&self.grab, crate::input::Grab::Slide(Slide::Seek, ..)) {
-                    if matches!((&st.track,&t),(Some(old),Some(new)) if old.app==new.app&&old.title==new.title&&old.desktop_target==new.desktop_target) {
-                        return;
-                    }
-                    self.grab = crate::input::Grab::None;
-                }
                 st.track = t;
                 self.update_art();
             }
@@ -1309,23 +1300,16 @@ impl App {
         self.st.pal = palette(dark, accent, tint);
         self.st.other = (liquid && self.st.pal.haze.turns.is_some()).then(|| Palette::liquid(!dark, accent, tint));
     }
-    fn pictured(&self) -> bool {
-        match self.st.cfg.look.glass {
-            Glass::Wallpaper | Glass::Liquid => true,
-            Glass::Live => !util::win11(),
-            Glass::Solid => false,
-        }
-    }
     pub fn restyle(&mut self) {
-        let (solid, pictured) = (self.st.solid(), self.pictured());
+        let solid = self.st.solid();
         for s in &mut self.screens {
-            let wall = self.walls.get(&s.m.id).filter(|_| pictured);
+            let wall = self.walls.get(&s.m.id).filter(|_| self.st.needs_wall(s.host_blur));
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let v = if self.pictured() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v = self.screens.iter().filter(|s| self.st.needs_wall(s.host_blur)).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v, self.st.cfg.look.glass == Glass::Liquid);
     }
@@ -2051,6 +2035,7 @@ impl App {
         }
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::ActivationFailed => self.say("Chrome", tr("Could not open this notification. Try Windows Notification Center.")),
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;

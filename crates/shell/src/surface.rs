@@ -653,7 +653,7 @@ impl Page {
                     }
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        if cx.st.cfg.bar.magnify {
                             cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
                         }
                     }

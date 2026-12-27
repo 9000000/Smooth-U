@@ -136,7 +136,6 @@ pub enum Slide {
     Volume,
     Brightness(isize),
     App(String),
-    Seek,
     Tint,
     Knob(smooth_core::knob::Knob),
     Wheel(smooth_core::scroll::Dial),
@@ -562,7 +561,16 @@ impl State {
     }
     pub fn solid(&self) -> bool {
         use smooth_core::config::Glass;
-        self.cfg.look.glass == Glass::Solid || (!self.look.transparency && self.cfg.look.glass != Glass::Liquid)
+        self.cfg.look.glass == Glass::Solid
+    }
+    /// A disabled or unsupported host brush still allows a blurred wallpaper.
+    pub fn needs_wall(&self, host_blur: bool) -> bool {
+        use smooth_core::config::Glass;
+        match self.cfg.look.glass {
+            Glass::Wallpaper | Glass::Liquid => true,
+            Glass::Live => !self.look.transparency || !host_blur,
+            Glass::Solid => false,
+        }
     }
     pub fn date(&self, day: Date, style: smooth_core::config::DateStyle) -> String {
         use smooth_core::config::DateStyle;
@@ -717,6 +725,21 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_falls_back_per_screen_without_disabling_hover() {
+        use smooth_core::config::Glass;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: false, transparency: false, animations: false, h24: true, language: "en", accent: None });
+        st.cfg.look.glass = Glass::Live;
+        assert!(!st.solid() && st.needs_wall(true) && st.cfg.bar.magnify);
+        st.look.transparency = true;
+        assert!(!st.needs_wall(true) && st.needs_wall(false));
+        for mode in [Glass::Wallpaper, Glass::Liquid] {
+            st.cfg.look.glass = mode;
+            assert!(!st.solid() && st.needs_wall(true));
+        }
+        st.cfg.look.glass = Glass::Solid;
+        assert!(st.solid() && !st.needs_wall(false));
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

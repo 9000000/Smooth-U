@@ -8,7 +8,7 @@ Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https:/
 
 ## 0.6.1 本地试用
 
-音乐胶囊保留封面、曲目信息和音频可视条。点击展开后可切歌、播放或暂停，并按播放器能力调整进度、播放模式和应用音量。新增单应用静音、液态玻璃、日期格式、分应用平滑滚动和无线设备电量。详见[使用指南](docs/zh-CN.md#061-使用说明)。
+音乐胶囊保留封面、曲目信息和音频可视条。点击展开后可切歌、播放或暂停，并按播放器能力调整播放模式和应用音量。新增单应用静音、液态玻璃、日期格式、分应用平滑滚动和无线设备电量。详见[使用指南](docs/zh-CN.md#061-使用说明)。
 
 本次整合参考并移植了 [basarersek/smooth](https://github.com/basarersek/smooth/tree/5be2ab51199d86e924e522f6114b7dad1e5eec05) 的合成、设备、电量、滚动和音量控制，以及 [ShouHe158/Smooth-U](https://github.com/ShouHe158/Smooth-U/tree/65cd61a6c618982cd78de074affc2510461f8c86) 的媒体、音频会话与网易云控制实现。感谢两位作者及各项目贡献者。
 

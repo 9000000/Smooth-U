@@ -526,7 +526,6 @@ impl App {
                 r,
                 thick,
             ) if button == Button::Left => self.slide(&s, r, thick, x),
-            Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => {
                 self.shown.held = None;
@@ -550,7 +549,7 @@ impl App {
                     self.feel(n, slot, place, None);
                 }
             }
-            Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Slide(..) => {}
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
@@ -598,16 +597,6 @@ impl App {
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
-            Slide::Seek => {
-                if let Some(t) = &mut self.st.track {
-                    if t.details.fraction.is_some() {
-                        t.details.fraction = Some(v as f64);
-                    } else {
-                        (t.position, t.at) = (t.duration * v as f64, Instant::now());
-                    }
-                    self.dirty |= topic::MEDIA;
-                }
-            }
             Slide::ShadowX | Slide::ShadowY => self.set(|c| {
                 let d = ((v * 2.0 - 1.0) * smooth_core::config::BarShadow::RANGE as f32).round() as i16;
                 if matches!(s, Slide::ShadowX) {
@@ -631,17 +620,6 @@ impl App {
                 c.bar.position_island(*island, (v * 100.0).round() as u8);
             }),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
-        }
-    }
-    fn slide_end(&mut self, s: &Slide) {
-        // A song is moved once, when the finger lifts.
-        if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
-            use smooth_platform::media::Cmd;
-            if let (Some(k), Some(v)) = (t.desktop_target, t.details.fraction) {
-                let _ = self.to.media.send(Cmd::DesktopSeek(k, v));
-            } else if t.can_seek && t.has_timeline() {
-                let _ = self.to.media.send(Cmd::Seek(t.position));
-            }
         }
     }
 
@@ -1075,7 +1053,6 @@ impl App {
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
         self.slide_to(&s, (v + by).clamp(0.0, 1.0));
-        self.slide_end(&s);
         true
     }
     /// After repainting: places have new numbers or are gone, and pages may be new.
@@ -1382,7 +1359,6 @@ impl App {
             (Ask::Focus, _) => self.focus_on(n, slot, place),
             (Ask::Value(v), Act::Slide(x)) => {
                 self.slide_to(x, v);
-                self.slide_end(x);
             }
             (Ask::Text(t), Act::Field(f)) => {
                 self.set_field(Some(*f));

@@ -267,6 +267,31 @@ impl List<'_, '_, '_> {
             self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, self.ui.c.dim);
         }
     }
+    fn performance_notice(&mut self) {
+        let text = tr("Liquid glass may stutter. Lower the glass resolution or switch to Live.");
+        let w = self.a.w - 64.0;
+        let h = self.ui.p.shared().measure(text, 12.5, 400, Some(w)).1;
+        let r = self.a.cut_top(h + 30.).inset(0., 3.);
+        if !self.dry {
+            let c = self.ui.c;
+            self.ui.p.fill(r, ROW_RADIUS, c.warn.alpha(0.12));
+            self.ui.p.icon(g::INFO, rect(r.x + 14., r.cy() - 10., 20., 20.), 16., c.warn);
+            self.ui.para(text, rect(r.x + 44., r.y + 12., w, h), 12.5, c.text);
+        }
+    }
+    fn sponsorship(&mut self) {
+        let links = [("爱发电", "https://ifdian.net/a/Walifun"), ("Ko-fi", "https://ko-fi.com/walifun"), (tr("Sponsors"), "https://smoothu.walifun.com")];
+        let widths = links.map(|(label, _)| (self.ui.p.measure(label, 13., 600) + 32.).max(84.));
+        let title = tr("Support the author");
+        let Some(mut row) = self.row(title, "", widths.iter().sum::<f32>() + 16.) else { return };
+        for ((label, url), w) in links.into_iter().zip(widths).rev() {
+            let button = row.cut_right(w).center(w, 32.);
+            let spot = self.ui.button(button, None, label, Kind::Normal, Act::Url(url.into()));
+            spot.detail = title.into();
+            spot.tip = Some(url.into());
+            row.cut_right(8.);
+        }
+    }
 }
 
 macro_rules! picks {
@@ -332,10 +357,18 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid,tr("Liquid")=>Glass::Liquid),
             );
+            let liquid = cfg.look.glass == Glass::Liquid;
+            if liquid {
+                l.performance_notice();
+            } else if cfg.look.glass == Glass::Live && !st.look.transparency {
+                l.note(tr("Windows transparency is off. Using blurred wallpaper."));
+            }
             if !l.ui.st.solid() {
                 l.slider(tr("Tint"), tr("How strongly the glass is coloured"), cfg.look.tint / Look::THICKEST, Slide::Tint);
+                if cfg.look.tint >= 0.8 {
+                    l.button(tr("Strong tint can hide the glass effect"), "", tr("Reset"), Act::Set(Rc::new(|c| c.look.tint = Look::default().tint)));
+                }
             }
-            let liquid = cfg.look.glass == Glass::Liquid;
             if liquid {
                 l.pick(tr("Glass resolution"),tr("Lower for smoother motion"), picks!(cfg.look.glass_resolution, look.glass_resolution; "33.3%" => GlassResolution::Original, "25%" => GlassResolution::Balanced, "20%" => GlassResolution::Fast, "16.7%" => GlassResolution::Economy));
                 l.knob(tr("Blur"), tr("How soft things look behind the text"), Knob::Blur);
@@ -355,7 +388,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
-                l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+                l.note(tr("Windows animations are off. Icon magnification has its own switch."));
             }
         }
         Page::Bar => {
@@ -645,6 +678,7 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.sponsorship();
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

@@ -142,6 +142,7 @@ pub struct Overlay {
     pub scale: f32,
     pub ctx: Ctx,
     pub show: isize,
+    pub host_blur: bool,
     pub input: isize,
     pub input_bounds: (i32, i32, i32, i32),
     gfx: Rc<Gfx>,
@@ -197,13 +198,13 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
-        let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input).inspect_err(|_| {
+        let (show, input, host) = win::pair(m.x, m.y, m.w, m.h)?;
+        Self::inside(gfx, st, m, show, input, host).inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, host: bool) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -221,6 +222,7 @@ impl Overlay {
             m: m.clone(),
             scale,
             show,
+            host_blur: host && c.CreateHostBackdropBrush().is_ok(),
             input,
             input_bounds: (0, 0, 1, 1),
             gfx: gfx.clone(),
@@ -790,7 +792,8 @@ impl Overlay {
             }
             None => Ok(()),
         }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
+        // Magnification has its own switch. Keep all other effects in reduced-motion mode.
+        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, Motion { reduced: false, ..motion }.popover()));
     }
     pub fn lens_to(&self, x: f32) {
         let left = self.island(Island::Apps).map_or(0.0, |r| r.x);

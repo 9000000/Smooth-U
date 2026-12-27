@@ -107,6 +107,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "home" => What::Home,
+        "settings-liquid" => {
+            st.cfg.look.glass = smooth_core::config::Glass::Liquid;
+            What::Settings(Page::Look)
+        }
+        "settings-compat" => {
+            st.cfg.look.glass = smooth_core::config::Glass::Live;
+            st.cfg.look.tint = 0.95;
+            st.look.transparency = false;
+            st.look.animations = false;
+            What::Settings(Page::Look)
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -514,6 +525,47 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
     })?;
     Ok((pw, ph, px))
+}
+
+#[test]
+fn player_and_sponsor_controls() -> Result<()> {
+    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+    let _queue =
+        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+    let gfx = Gfx::new()?;
+    let mut st = demo(false, None, None);
+    pick(&mut st, "desktop-music").unwrap();
+    let ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920., h: 1080. };
+    gfx.offscreen(640, 900, 1., |p| {
+        let home = view(p, &st, ctx, &What::Home, rect(0., 0., 456., 900.));
+        let sliders: Vec<_> = home.spots.iter().filter(|s| matches!(s.act, Act::Slide(_))).collect();
+        assert_eq!(sliders.len(), 1);
+        assert!(matches!(sliders[0].act, Act::Slide(Slide::App(_))));
+        let controls = home.spots.iter().filter(|s| matches!(s.act, Act::Media(_)));
+        assert!(controls.clone().count() >= 4);
+        for s in controls {
+            assert!(s.r.bottom() <= sliders[0].r.y || s.r.right() <= sliders[0].r.x || s.r.x >= sliders[0].r.right());
+        }
+        let mut ui = Ui::new(p, &st, &st.pal, ctx);
+        views::body(&mut ui, &What::Settings(Page::About));
+        let buttons = ui
+            .out
+            .spots
+            .iter()
+            .filter_map(|s| match &s.act {
+                Act::Url(url) => Some((url.as_str(), s.r)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for url in ["https://ifdian.net/a/Walifun", "https://ko-fi.com/walifun", "https://smoothu.walifun.com"] {
+            let (_, r) = buttons.iter().find(|(u, _)| *u == url).unwrap();
+            assert!(r.x >= 0. && r.right() <= 640.);
+            for (other, b) in &buttons {
+                assert!(*other == url || b.right() <= r.x || r.right() <= b.x);
+            }
+        }
+    })?;
+    Ok(())
 }
 
 /// A made-up day, so that every view has something to show.

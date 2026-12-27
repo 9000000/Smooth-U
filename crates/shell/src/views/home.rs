@@ -11,6 +11,7 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const PLAYER_HEIGHT: f32 = 120.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -42,7 +43,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
-        y += 152.0 + 10.0;
+        y += PLAYER_HEIGHT + 10.0;
     }
     if h.timer {
         y += 52.0 + 10.0;
@@ -79,7 +80,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(152.0));
+        media(ui, a.cut_top(PLAYER_HEIGHT));
         a.cut_top(10.0);
     }
     if h.timer {
@@ -150,15 +151,15 @@ fn media(ui: &mut Ui, r: Rect) {
     let mut a = r.inset(12.0, 12.0);
     use smooth_platform::media::{Cmd, Mode};
     let mut keys = a.cut_bottom(36.);
-    let mut extra = keys.cut_right(212.);
-    let mut timeline = a.cut_bottom(36.);
-    let cover = a.cut_left(56.0);
+    let mut extra = keys.cut_right(216.);
+    a.cut_bottom(8.);
+    let cover = a.cut_left(52.0);
     if let Some(session) = st.sound.player_session(&t.app, &st.wins) {
         let (v, muted) = (session.volume, session.muted);
         ui.icon_button(extra.cut_left(32.).center(32., 32.), super::bar::level_glyph(v, muted), if muted { tr("Unmute") } else { tr("Mute") }, Act::MuteApp(session.exe.clone(), !muted));
         ui.right(&format!("{:.0}%", v * 100.), extra.cut_right(44.), 11.5, 400, c.dim);
         extra.cut_left(4.);
-        rail(ui, extra.center(extra.w, 24.), v, tr("Volume"), Some(Slide::App(session.exe.clone())));
+        volume_rail(ui, extra.center(extra.w - 10., 28.), v, session.exe.clone());
     } else {
         ui.right(tr("Player volume unavailable"), extra, 12., 400, c.dim);
     }
@@ -174,7 +175,7 @@ fn media(ui: &mut Ui, r: Rect) {
         s.detail = t.title.clone();
     }
     a.cut_left(14.0);
-    let mut top = a.center(a.w, 40.);
+    let mut top = a.center(a.w, 42.);
     if let Some(mode) = t.details.mode {
         let (glyph, label) = match mode {
             Mode::Order => ('\u{E8FD}', tr("In order")),
@@ -208,28 +209,16 @@ fn media(ui: &mut Ui, r: Rect) {
         s.detail = t.title.clone();
     }
 
-    if let Some(name) = t.desktop.filter(|_| t.desktop_target.is_none()) {
+    if t.desktop.is_some() && t.desktop_target.is_none() {
         let action = st.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(&t.app)).map_or_else(|| Act::Launch(t.app.clone()), |w| Act::Window(w.hwnd));
-        let label = if t.playing { tr("Now playing") } else { tr("Paused") };
-        let button = timeline.cut_right(90.);
-        ui.text(&format!("{name} · {label}"), timeline, 12., 400, c.dim);
-        ui.button(button, None, tr("Open"), Kind::Normal, action);
+        ui.button(keys.cut_left(132.).center(128., 32.), None, tr("Open"), Kind::Normal, action);
         return;
-    }
-    let now = t.now();
-    if let Some(fraction) = t.details.fraction.or_else(|| t.has_timeline().then_some(now / t.duration)) {
-        let v = fraction.clamp(0., 1.);
-        let width = if t.duration >= 3600. { 58. } else { 42. };
-        let time = |seconds: f64| if t.duration > 0. { countdown(seconds as i64) } else { "–:––".to_owned() };
-        ui.text(&time(v * t.duration), timeline.cut_left(width), 11.5, 500, c.dim);
-        ui.right(&time(t.duration), timeline.cut_right(width), 11.5, 500, c.dim);
-        rail(ui, timeline.center(timeline.w, 24.), v as f32, tr("Playback position"), (t.can_seek || t.details.fraction.is_some()).then_some(Slide::Seek));
     }
     let [prev, toggle, next] = t.buttons();
     transport_keys(ui, keys.cut_left(132.), t.playing, prev, toggle, next);
 }
 
-fn rail(ui: &mut Ui, line: Rect, v: f32, label: &str, slide: Option<Slide>) {
+fn volume_rail(ui: &mut Ui, line: Rect, v: f32, exe: String) {
     let c = ui.c;
     let v = v.clamp(0., 1.);
     let tint = music_color(ui.st);
@@ -238,13 +227,11 @@ fn rail(ui: &mut Ui, line: Rect, v: f32, label: &str, slide: Option<Slide>) {
     if v > 0. {
         ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.), 4.), 2., tint);
     }
-    if let Some(slide) = slide {
-        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5., tint.mix(c.text, 0.35));
-        let spot = ui.spot(line, label, 0., Act::Slide(slide));
-        spot.role = Role::Slider;
-        spot.value = v;
-        spot.glow = None;
-    }
+    ui.p.circle(bar.x + bar.w * v, bar.cy(), 5., tint.mix(c.text, 0.35));
+    let spot = ui.spot(line, tr("Volume"), 0., Act::Slide(Slide::App(exe)));
+    spot.role = Role::Slider;
+    spot.value = v;
+    spot.glow = None;
 }
 
 pub(super) fn transport_keys(

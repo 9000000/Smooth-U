@@ -201,8 +201,8 @@ fn rail(node: &IAccessible, origin: (i32, i32, i32, i32)) -> Option<(i32, i32, i
     let fraction = thumb.or(fill)?;
     Some((left, top + h / 2, w, fraction.min(1.)))
 }
-fn controls(root: IAccessible, deadline: Instant) -> Option<Row> {
-    let origin = bounds(&root);
+fn controls(root: IAccessible, deadline: Instant, seek: bool) -> Option<Row> {
+    let origin = seek.then(|| bounds(&root)).flatten();
     let mut todo = VecDeque::from([(root, 0, None::<IAccessible>)]);
     let mut remaining = 900usize;
     while let Some((node, depth, progress)) = todo.pop_front() {
@@ -225,7 +225,7 @@ fn controls(root: IAccessible, deadline: Instant) -> Option<Row> {
         // Only use the named rail immediately preceding the verified footer.
         let mut before = None;
         for n in kids {
-            let prev = before.replace(n.clone());
+            let prev = if seek { before.replace(n.clone()) } else { None };
             todo.push_back((n, depth + 1, prev));
         }
     }
@@ -284,7 +284,7 @@ fn run(player: &Desktop, op: Op, deadline: Instant) -> Option<Details> {
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP};
     let host = player.target()?;
     for view in renderers(host, player.pid) {
-        let Some(found) = document(view, deadline).and_then(|doc| controls(doc, deadline)) else { continue };
+        let Some(found) = document(view, deadline).and_then(|doc| controls(doc, deadline, matches!(op, Op::Seek(_)))) else { continue };
         if player.target() != Some(host) || !renderers(host, player.pid).contains(&view) || Instant::now() >= deadline {
             return None;
         }
@@ -429,7 +429,7 @@ mod tests {
         eprintln!("mode {:?}, progress available {}, seconds {:?}", details.mode, details.fraction.is_some(), crate::media::artwork::duration(&player.track));
         let deadline = Instant::now() + Duration::from_secs(2);
         let found = renderers(host, player.pid).into_iter().any(|view| {
-            let Some(row) = document(view, deadline).and_then(|doc| controls(doc, deadline)) else { return false };
+            let Some(row) = document(view, deadline).and_then(|doc| controls(doc, deadline, true)) else { return false };
             if let Some((x, y, w, f)) = row.progress {
                 let (width, height) = client_size(view).unwrap();
                 for value in [0., 0.5, 1., f] {

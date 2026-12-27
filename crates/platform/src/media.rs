@@ -430,7 +430,6 @@ pub fn start_with_feedback(post: Post<Option<Track>>, post_players: Post<Vec<Pla
                 Ok(())
             }));
         }
-        let mut length = None;
         let mut expanded = false;
         let mut sampled = None;
         let mut desktops = Vec::<desktop::Desktop>::new();
@@ -572,13 +571,9 @@ pub fn start_with_feedback(post: Post<Option<Track>>, post_players: Post<Vec<Pla
             if let Some(t) = now.as_mut().filter(|t| expanded && t.desktop_target.is_some()) {
                 let at = Instant::now();
                 let key = (t.desktop_target, t.title.clone(), t.artist.clone());
-                if length.as_ref().is_none_or(|(id, _)| *id != key) {
-                    length = Some((key.clone(), artwork::duration(t)));
-                }
-                t.duration = length.as_ref().and_then(|(_, d)| *d).unwrap_or_default();
                 if sampled.as_ref().is_none_or(|(id, until, _)| *id != key || *until <= at) {
                     let details = desktops.iter().find(|d| d.track.desktop_target == t.desktop_target).and_then(|d| d.detail(desktop::Op::Read)).unwrap_or_default();
-                    sampled = Some((key, at + Duration::from_millis(if t.playing { 720 } else { 2200 }), details));
+                    sampled = Some((key, at + Duration::from_millis(2200), details));
                 }
                 if let Some((_, _, details)) = &sampled {
                     t.details = *details;
