@@ -1,5 +1,15 @@
 # Smooth U for Windows 11
 
+### 0.6.3
+
+Enable **Show in the pill** under Notifications and allow Windows notification access. Smooth U hides recognized Windows banners while keeping Notification Center history. Turn the option off or quit to restore Windows banners. Apps that draw their own popups may still show them.
+
+QQ, WeChat, DingTalk, WeCom, TIM and Feishu can trigger a generic alert through taskbar flashes or tray activity. Clicking a chat alert attempts to bring back the original client. This avoids opening another QQ sign-in window. Silent clients may send no detectable signal.
+
+Click a Bluetooth device row to connect or disconnect. Right-click for more actions. If an elevated app is missing from the tray, use the shield in Quick Settings and approve the one-time refresh. Windows may still restrict some tray actions.
+
+Click the clock to see the current month. Pick a date to view or add events, or use the Home icon to return to the main panel.
+
 ### 0.6.2
 
 Choose **Fluid** under Appearance → Motion → Character for spring deformation with any background. This replaces the Stretch slider. Live blur can briefly show a blurred wallpaper while the desktop starts. The bar now restores its proportions and hit areas after display changes and wake.

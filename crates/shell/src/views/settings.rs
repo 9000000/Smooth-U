@@ -232,8 +232,14 @@ impl List<'_, '_, '_> {
         let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
-        self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
-        self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
+        self.ui.p.fill(r, 14.0, self.ui.c.track);
+        // Balance the selected language and its chevron as one unit.
+        let width = (self.ui.p.measure(label, 13.0, 600) + 22.0).min(r.w - 16.0);
+        let mut content = r.center(width, r.h);
+        self.ui.p.icon(g::DOWN, content.cut_right(14.0), 12.0, self.ui.c.dim);
+        content.cut_right(8.0);
+        self.ui.center(label, content, 13.0, 600, self.ui.c.text);
+        self.ui.spot(r, label, 14.0, Act::Open(What::Menu(menu))).detail = title.into();
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
@@ -527,7 +533,7 @@ fn rows(l: &mut List, p: Page) {
             if st.notes_denied {
                 l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
             }
-            l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
+            l.button(tr("Windows settings"), tr("Notifications"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));

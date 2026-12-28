@@ -8,6 +8,7 @@ use smooth_platform::{
 };
 mod charging;
 mod game_start;
+pub(crate) mod im;
 mod wheel;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
@@ -46,6 +47,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Wheel,
+    Chat,
+    BluetoothTimeout,
     HideBar,
     Arrange,
     Minute,
@@ -252,6 +255,8 @@ pub struct App {
     listening: Option<(String, u32)>,
     used: (String, i64),
     /// The last notification shown, and when.
+    im: im::Signals,
+    notes_ready: bool,
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
     failed: u32,
@@ -372,6 +377,8 @@ impl App {
             art: None,
             listening: None,
             used: (String::new(), util::now()),
+            im: Default::default(),
+            notes_ready: false,
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
@@ -601,6 +608,22 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::BluetoothTimeout => {
+                if self.st.bt_pending.take().is_some() {
+                    self.dirty |= topic::NET;
+                    if self.panel() == Some(&What::Quick(Quick::Bluetooth)) {
+                        self.say(
+                            tr("Bluetooth"),
+                            match smooth_core::i18n::language_code() {
+                                "zh-cn" => "设备状态未改变，请到蓝牙设置中重试。",
+                                "zh-tw" => "裝置狀態未變更，請到藍牙設定中重試。",
+                                _ => "Device status unchanged. Retry in Bluetooth settings.",
+                            },
+                        );
+                    }
+                }
+            }
+            Tick::Chat => self.chat_due(),
             Tick::Arrange => self.preview_frame(),
             Tick::Minute => {
                 self.st.now = util::local_now();
@@ -906,6 +929,9 @@ impl App {
             return;
         }
         if code == FLASH {
+            if h != self.st.active {
+                self.flash_message(h);
+            }
             if h != self.st.active && self.st.attention.insert(h) {
                 self.dirty |= topic::APPS;
                 if let Some(id) = self.st.owner.get(&h).cloned() {
@@ -1070,9 +1096,17 @@ impl App {
                 }
             }
             Msg::Net(n) => {
+                if st.bt_pending.is_some_and(|(addr, on)| n.bluetooth != Some(true) || n.devices.iter().any(|d| d.addr == addr && d.connected == on)) {
+                    st.bt_pending = None;
+                    self.dirty |= topic::NET;
+                }
                 if st.net != n {
+                    let connected = st.net.devices.iter().map(|d| (d.addr, d.connected)).ne(n.devices.iter().map(|d| (d.addr, d.connected)));
                     st.net = n;
                     self.dirty |= topic::NET;
+                    if connected {
+                        let _ = self.to.audio.send(audio::Cmd::Refresh);
+                    }
                 }
             }
             Msg::Screens(v) => {
@@ -1113,6 +1147,12 @@ impl App {
                 self.stir();
                 if self.st.cfg.bar.hide == Hide::Covered {
                     self.after(Tick::Look, 60);
+                }
+            }
+            Msg::Windows(wins::Change::Banner(h)) => {
+                let active = !self.run.hands_off && st.cfg.alerts.in_pill && self.to.notes.is_some() && self.notes_ready;
+                if wins::banner(h, active) {
+                    self.to.notes(notify::Cmd::Look);
                 }
             }
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1982,8 +2022,8 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let _ = self.to.media.send(media::Cmd::Expanded(matches!(w, What::Home | What::Clock)));
-        let watch = matches!(w, What::Quick(Quick::Sound) | What::Home | What::Clock);
+        let _ = self.to.media.send(media::Cmd::Expanded(matches!(w, What::Home)));
+        let watch = matches!(w, What::Quick(Quick::Sound) | What::Home);
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
@@ -1999,8 +2039,8 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home | What::Clock => {
-                self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                self.st.day = self.st.today();
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -2133,14 +2173,25 @@ impl App {
             return;
         }
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.notes_ready = false;
+                wins::restore_banner();
+            }
             notify::Event::ActivationFailed => self.say("Chrome", tr("Could not open this notification. Try Windows Notification Center.")),
             notify::Event::All(v, new) => {
+                self.notes_ready = true;
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                if !new.is_empty() && !self.run.hands_off && self.st.cfg.alerts.in_pill {
+                    wins::hide_active_banner();
+                }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                for n in self.st.notes.iter().filter(|n| new.contains(&n.id)) {
+                    self.im.native(n);
+                }
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
@@ -2154,9 +2205,12 @@ impl App {
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
+        self.toast_from(n, None);
+    }
+    fn toast_from(&mut self, n: notify::Note, source: Option<MessageSource>) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
-        let text = format!("{}\n{}", n.title, n.body);
+        let text = format!("{}\n{}\n{}", n.app, n.title, n.body);
         let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
         self.said = (text, Instant::now());
         if again || self.told_by_shot(&n.aumid) {
@@ -2177,14 +2231,14 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+            self.st.toast = Some(Toast { source, note: n, until: Instant::now() + secs, to: To::Sender });
             self.dirty |= topic::NOTES;
         }
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        self.st.toast = Some(Toast { source: None, note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
@@ -2254,6 +2308,7 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
+                self.tray_messages(&v);
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {
@@ -2269,7 +2324,8 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    let source = self.st.tray.iter().find(|i| i.hwnd == hwnd).map(|i| MessageSource { pid: tray::owner_pid(i), hwnd, uid: Some(i.uid) });
+                    self.toast_from(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None }, source);
                 }
             }
         }
@@ -2485,7 +2541,11 @@ impl App {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
         }
+        if !now.alerts.in_pill {
+            wins::restore_banner();
+        }
         if now.reads_notifications() != self.to.notes.is_some() {
+            self.notes_ready = false;
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
@@ -2550,6 +2610,7 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        wins::restore_banner();
         audio::stop_listening();
         keys::stop();
         scroll::stop();

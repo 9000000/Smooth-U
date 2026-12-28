@@ -96,7 +96,7 @@ fn on_taskbar(h: HWND) -> bool {
     }
 }
 
-fn windows() -> Vec<HWND> {
+pub(crate) fn windows() -> Vec<HWND> {
     unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
         unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
         true.into()
@@ -280,6 +280,9 @@ pub fn pid(h: HWND) -> u32 {
     let mut p = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
     p
+}
+pub fn visible(h: isize) -> bool {
+    unsafe { IsWindowVisible(hwnd(h)).as_bool() && !cloaked(hwnd(h)) }
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
@@ -665,6 +668,84 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    Banner(isize),
+}
+
+fn banner_identity(name: &str, exe: &str) -> bool {
+    matches!(name, "新通知" | "新通知訊息" | "New notification" | "New Notification" | "Neue Benachrichtigung" | "Nouvelle notification" | "新しい通知" | "Nueva notificación" | "Новое уведомление")
+        && file_stem(exe).eq_ignore_ascii_case("ShellExperienceHost")
+}
+fn is_banner(h: HWND) -> bool {
+    class(h) == "Windows.UI.Core.CoreWindow" && process_path(pid(h)).is_some_and(|exe| banner_identity(&title(id(h)), &exe))
+}
+
+/// Only hide the dedicated shell banner. Do not dismiss the underlying toast or
+/// touch the notification centre. Restore the collapsed window for future use.
+static HIDDEN_BANNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+pub fn restore_banner() {
+    let old = HIDDEN_BANNER.swap(0, Relaxed);
+    if old != 0 && is_banner(hwnd(old)) {
+        unsafe {
+            let _ = RemovePropW(hwnd(old), w!("SmoothU.HiddenToast"));
+            let _ = ShowWindowAsync(hwnd(old), SW_SHOWNOACTIVATE);
+        }
+    }
+}
+/// The watchdog only restores a banner marked by the process it watched.
+pub fn recover_banner(owner: u32) {
+    unsafe {
+        let mut prev = None;
+        while let Ok(h) = FindWindowExW(None, prev, w!("Windows.UI.Core.CoreWindow"), None) {
+            prev = Some(h);
+            if GetPropW(h, w!("SmoothU.HiddenToast")).0 as usize == owner as usize && owner != 0 && is_banner(h) {
+                let _ = RemovePropW(h, w!("SmoothU.HiddenToast"));
+                let _ = ShowWindowAsync(h, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+}
+/// Covers a new shell process before the thread-specific hook has rebound.
+pub fn hide_active_banner() {
+    unsafe {
+        let mut prev = None;
+        while let Ok(h) = FindWindowExW(None, prev, w!("Windows.UI.Core.CoreWindow"), None) {
+            prev = Some(h);
+            if is_banner(h) {
+                banner(id(h), true);
+                break;
+            }
+        }
+    }
+}
+pub fn banner(h: isize, suppress: bool) -> bool {
+    let w = hwnd(h);
+    if !is_banner(w) {
+        return false;
+    }
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(w, &mut r).is_err() {
+            return false;
+        }
+        if r.bottom <= r.top || !suppress {
+            if HIDDEN_BANNER.load(Relaxed) == h {
+                restore_banner();
+            }
+            return false;
+        }
+        if IsWindowVisible(w).as_bool() && ShowWindowAsync(w, SW_HIDE).as_bool() {
+            let _ = SetPropW(w, w!("SmoothU.HiddenToast"), Some(HANDLE(std::process::id() as usize as _)));
+            HIDDEN_BANNER.store(h, Relaxed);
+            return true;
+        }
+    }
+    false
+}
+#[test]
+fn only_the_windows_banner_is_a_target() {
+    assert!(banner_identity("新通知", r"C:\Windows\ShellExperienceHost.exe"));
+    assert!(!banner_identity("新通知", "app.exe"));
+    assert!(!banner_identity("通知中心", "ShellExperienceHost.exe"));
 }
 
 /// Report `Change::Moved` as well.
@@ -673,6 +754,7 @@ pub static FOLLOW: AtomicBool = AtomicBool::new(false);
 const MOVES: Duration = Duration::from_millis(50);
 
 thread_local! {
+    static BANNER: Cell<(isize, HWINEVENTHOOK)> = Cell::new((0,HWINEVENTHOOK::default()));
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -703,6 +785,7 @@ pub fn watch(post: Post<Change>) {
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                    "Windows.UI.Core.CoreWindow" if is_banner(h) => return tell(Change::Banner(id(h))),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,
                 }
@@ -740,8 +823,48 @@ pub fn watch(post: Post<Change>) {
             }
         }
     }
+    unsafe extern "system" fn banner_change(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+        if obj == OBJID_WINDOW.0 && child == 0 && id(h) == BANNER.get().0 {
+            tell(Change::Banner(id(h)));
+        }
+    }
+    // The Windows 11 toast surface stays visible at zero height between banners.
+    // Scope location events to its thread, never to every moving desktop window.
+    unsafe extern "system" fn bind_banner(_: HWND, _: u32, _: usize, _: u32) {
+        unsafe {
+            let (old, hook) = BANNER.get();
+            if old != 0 && IsWindow(Some(hwnd(old))).as_bool() && is_banner(hwnd(old)) {
+                if HIDDEN_BANNER.load(Relaxed) == old {
+                    tell(Change::Banner(old));
+                }
+                return;
+            }
+            if !hook.is_invalid() {
+                let _ = UnhookWinEvent(hook);
+            }
+            BANNER.set((0, HWINEVENTHOOK::default()));
+            let mut prev = None;
+            while let Ok(h) = FindWindowExW(None, prev, w!("Windows.UI.Core.CoreWindow"), None) {
+                prev = Some(h);
+                if !is_banner(h) {
+                    continue;
+                }
+                let tid = GetWindowThreadProcessId(h, None);
+                if tid == 0 {
+                    return;
+                }
+                let hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(banner_change), 0, tid, WINEVENT_OUTOFCONTEXT);
+                if !hook.is_invalid() {
+                    BANNER.set((id(h), hook));
+                }
+                break;
+            }
+        }
+    }
     crate::util::thread("windows", move || unsafe {
         POST.set(Some(post));
+        bind_banner(HWND::default(), 0, 0, 0);
+        SetTimer(None, 0, 5000, Some(bind_banner));
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
