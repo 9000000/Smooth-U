@@ -370,7 +370,7 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             if liquid {
-                l.pick(tr("Glass resolution"),tr("Lower for smoother motion"), picks!(cfg.look.glass_resolution, look.glass_resolution; "33.3%" => GlassResolution::Original, "25%" => GlassResolution::Balanced, "20%" => GlassResolution::Fast, "16.7%" => GlassResolution::Economy));
+                l.pick(tr("Glass resolution"),tr("Lower for smoother motion"), picks!(cfg.look.glass_resolution, look.glass_resolution; tr("Auto") => GlassResolution::Auto, "33.3%" => GlassResolution::Original, "25%" => GlassResolution::Balanced, "20%" => GlassResolution::Fast, "16.7%" => GlassResolution::Economy));
                 l.knob(tr("Blur"), tr("How soft things look behind the text"), Knob::Blur);
                 l.knob(tr("Edge"), tr("How strongly the edge bends what is behind it"), Knob::Bend);
                 l.knob(tr("Colour fringe"), tr("The thin rainbow at the edge"), Knob::Fringe);
@@ -380,11 +380,8 @@ fn rows(l: &mut List, p: Page) {
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
-            l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
+            l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm, tr("Fluid") => MotionStyle::Fluid));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
-            if liquid {
-                l.knob(tr("Stretch"), tr("How far the glass stretches when it moves"), Knob::Flex);
-            }
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {

@@ -111,9 +111,13 @@ fn windows() -> Vec<HWND> {
 const DEEPEST: usize = 16;
 
 pub fn beneath(over: isize, screen: Rect) -> Vec<(isize, Rect)> {
+    beneath_region(over, screen, rect(0., 0., screen.w, screen.h))
+}
+
+pub fn beneath_region(over: isize, screen: Rect, area: Rect) -> Vec<(isize, Rect)> {
     let mut out = vec![];
     for h in windows().into_iter().skip_while(|h| id(*h) != over).skip(1) {
-        let Some((at, covers)) = seen(h, screen) else { continue };
+        let Some((at, covers)) = seen(h, screen, area) else { continue };
         out.push((id(h), at));
         if covers || out.len() == DEEPEST {
             break;
@@ -123,7 +127,7 @@ pub fn beneath(over: isize, screen: Rect) -> Vec<(isize, Rect)> {
     out
 }
 
-fn seen(h: HWND, screen: Rect) -> Option<(Rect, bool)> {
+fn seen(h: HWND, screen: Rect, area: Rect) -> Option<(Rect, bool)> {
     unsafe {
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
             return None;
@@ -132,12 +136,14 @@ fn seen(h: HWND, screen: Rect) -> Option<(Rect, bool)> {
         GetWindowThreadProcessId(h, Some(&mut pid));
         GetWindowRect(h, &mut r).ok()?;
         let at = rect((r.left - screen.x as i32) as f32, (r.top - screen.y as i32) as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
-        let here = at.w > 0.0 && at.h > 0.0 && at.x < screen.w && at.y < screen.h && at.right() > 0.0 && at.bottom() > 0.0;
-        let secret = GetWindowDisplayAffinity(h, &mut kept).is_ok() && kept != 0;
-        if !here || secret || pid == GetCurrentProcessId() || cloaked(h) || matches!(class(h).as_str(), "Progman" | "WorkerW") {
+        if at.w <= 0. || at.h <= 0. || at.x >= area.right() || at.y >= area.bottom() || at.right() <= area.x || at.bottom() <= area.y || pid == GetCurrentProcessId() {
             return None;
         }
-        let whole = at.x <= 0.0 && at.y <= 0.0 && at.right() >= screen.w && at.bottom() >= screen.h;
+        let secret = GetWindowDisplayAffinity(h, &mut kept).is_ok() && kept != 0;
+        if secret || cloaked(h) || matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "SHELLDLL_DefView") {
+            return None;
+        }
+        let whole = at.x <= area.x && at.y <= area.y && at.right() >= area.right() && at.bottom() >= area.bottom();
         let layered = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32).contains(WS_EX_LAYERED);
         Some((at, whole && !layered && IsZoomed(h).as_bool()))
     }
@@ -556,6 +562,48 @@ pub fn shell_overlay(h: isize) -> bool {
     }
 }
 
+fn launcher_exe(path: &str) -> bool {
+    let name = file_stem(path);
+    // Windows 11 can give the keyboard to a cloaked SearchHost while
+    // StartMenuExperienceHost owns the visible panel.
+    ["StartMenuExperienceHost", "ShellExperienceHost", "SearchHost", "SearchApp", "SearchUI"].iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
+/// A foreground change can precede the launcher becoming visible. Never
+/// identify it by a localized title, or mistake Search / Task View for Start.
+pub fn start_host(h: isize) -> bool {
+    if h == 0 {
+        return false;
+    }
+    let w = hwnd(h);
+    let source = if class(w) == "ApplicationFrameWindow" { unsafe { FindWindowExW(Some(w), None, w!("Windows.UI.Core.CoreWindow"), None) }.unwrap_or(w) } else { w };
+    process_path(pid(source)).is_some_and(|path| launcher_exe(&path))
+}
+
+pub fn shell_transition(h: isize) -> bool {
+    h == 0 || matches!(class(hwnd(h)).as_str(), "ForegroundStaging" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+pub fn launcher_visible(h: isize) -> bool {
+    use windows::Win32::System::Com::*;
+    unsafe {
+        if h != foreground() {
+            return false;
+        }
+        // Never infer Start from Search visibility. SC_TASKLIST would open
+        // Start on top of an independent search if we got this wrong.
+        let Ok(visibility): Result<IAppVisibility> = CoCreateInstance(&AppVisibility, None, CLSCTX_ALL) else { return false };
+        visibility.IsLauncherVisible().is_ok_and(|v| v.as_bool())
+    }
+}
+
+/// SC_TASKLIST toggles. Call only once per confirmed opening, on Explorer's
+/// primary bar, never the Smooth tray proxy or a secondary taskbar.
+pub fn dismiss_launcher(h: isize) -> bool {
+    let Some(bar) = crate::taskbar::explorer_bars().into_iter().find(|w| class(*w) == "Shell_TrayWnd") else { return false };
+    start_host(h) && launcher_visible(h) && foreground() == h && unsafe { PostMessageW(Some(bar), WM_SYSCOMMAND, WPARAM(SC_TASKLIST as usize), LPARAM(0)).is_ok() }
+}
+
 /// Windows itself says a full-screen game is running.
 pub fn game_running() -> bool {
     unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
@@ -842,6 +890,17 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn only_launcher_hosts_can_trigger_the_game_fallback() {
+        assert!(launcher_exe(r"C:\Windows\SystemApps\Start\StartMenuExperienceHost.EXE"));
+        assert!(launcher_exe("ShellExperienceHost.exe"));
+        for search in ["SearchHost.exe", "SearchApp.exe", "SearchUI.exe"] {
+            assert!(launcher_exe(search));
+        }
+        for other in ["explorer.exe", "GameBar.exe", "Game.exe", "FakeStartMenuExperienceHost.exe"] {
+            assert!(!launcher_exe(other));
+        }
     }
     #[test]
     fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {
