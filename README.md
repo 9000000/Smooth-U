@@ -4,7 +4,19 @@
 
 ![Smooth U 的悬浮栏，包含系统监控、时钟、输入法、媒体胶囊和窗口按钮](docs/images/u-bar.png)
 
-Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https://github.com/fursonek/smooth) 的基础上独立维护。它保留原版的窗口切换、媒体控制、日历、便签和计时器，加入简体中文、可整理的开始菜单，以及隐藏任务栏后仍能看见的精简状态栏。
+Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https://github.com/fursonek/smooth) 的基础上独立维护。
+
+## 与上游版本的主要差别
+
+- 独立的开始菜单。
+- 隐藏任务栏后仍能看见的精简状态栏。
+- 中国通迅软件通知的支持。
+- 中国音乐app的支持。
+- 更好的UI细节布局。
+- 加入「液态玻璃」外观。
+- 加入「灵动」动画。
+- 更多的外观调节功能。
+- 加入「平滑移动」功能。
 
 ## 0.7.0 更新
 
