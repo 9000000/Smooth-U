@@ -660,3 +660,4 @@ Windows transparency is off. Using blurred wallpaper. = Průhlednost Windows je 
 Strong tint can hide the glass effect = Silné zabarvení může skrýt efekt skla
 Windows animations are off. Icon magnification has its own switch. = Animace Windows jsou vypnuté. Zvětšení ikon má vlastní přepínač.
 Could not open this notification. Try Windows Notification Center. = Zkuste to v oznamovacím centru Windows.
+Bar size = Velikost lišty

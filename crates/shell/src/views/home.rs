@@ -54,7 +54,8 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st, st.month) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    let clear = crate::layout::inset(st) + crate::layout::MARGIN + 5.0;
+    (W, y.min((ctx.h - clear).max(200.0)))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -389,7 +390,8 @@ pub fn body(ui: &mut Ui) {
 }
 
 pub fn clock_size(st: &State, ctx: Ctx) -> (f32, f32) {
-    (W, (2. * PAD + 62. + 56. + 40. * weeks(st, true) as f32 + 8. + 32. + agenda_height(st) + 48.).min(ctx.h - 24.))
+    let clear = crate::layout::inset(st) + crate::layout::MARGIN + 5.0;
+    (W, (2. * PAD + 62. + 56. + 40. * weeks(st, true) as f32 + 8. + 32. + agenda_height(st) + 48.).min((ctx.h - clear).max(200.)))
 }
 pub fn draw_clock(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);

@@ -18,7 +18,7 @@ const TRANSPORT: f32 = 44.0;
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
-    let max = ctx.h - 90.0;
+    let max = (ctx.h - (crate::layout::strip(st) + 32.0)).max(200.0);
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {

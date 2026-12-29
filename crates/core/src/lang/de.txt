@@ -660,3 +660,4 @@ Windows transparency is off. Using blurred wallpaper. = Windows-Transparenz ist 
 Strong tint can hide the glass effect = Starke Tönung kann den Glaseffekt verdecken
 Windows animations are off. Icon magnification has its own switch. = Windows-Animationen sind aus. Symbolvergrößerung ist separat einstellbar.
 Could not open this notification. Try Windows Notification Center. = Bitte in der Windows-Benachrichtigungszentrale erneut versuchen.
+Bar size = Leistengröße

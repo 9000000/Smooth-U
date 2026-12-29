@@ -660,3 +660,4 @@ Windows transparency is off. Using blurred wallpaper. = A Windows átlátszósá
 Strong tint can hide the glass effect = Az erős szín elfedheti az üveghatást
 Windows animations are off. Icon magnification has its own switch. = A Windows animációi kikapcsolva. Az ikonnagyítás külön állítható.
 Could not open this notification. Try Windows Notification Center. = Próbálja újra a Windows értesítési központjában.
+Bar size = Sáv mérete

@@ -34,10 +34,11 @@ pub(super) fn toggle_pin(key: String) -> Act {
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
-    let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
+    let s = ui.spot(q, &tip, (q.h * (11.0 / 32.0)).round(), Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    let icon = (q.h * 0.5).round().max(12.0);
+    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(icon, icon));
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -66,7 +67,8 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
-    (W, h.min(ctx.h - 24.0))
+    let clear = crate::layout::inset(st) + crate::layout::MARGIN + 5.0;
+    (W, h.min((ctx.h - clear).max(200.0)))
 }
 
 pub fn draw(ui: &mut Ui, q: Quick) {

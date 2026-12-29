@@ -662,3 +662,4 @@ Windows transparency is off. Using blurred wallpaper. = Windows の透明効果�
 Strong tint can hide the glass effect = 色が濃いとガラス効果が見えにくくなります
 Windows animations are off. Icon magnification has its own switch. = Windows のアニメーションはオフです。アイコンの拡大は個別に設定できます。
 Could not open this notification. Try Windows Notification Center. = Windows の通知センターから再度お試しください。
+Bar size = バーのサイズ

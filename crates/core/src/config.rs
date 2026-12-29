@@ -230,6 +230,10 @@ pub struct Bar {
     pub hide_delay_ms: u16,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Main bar height in device-independent pixels.
+    pub height: f32,
+    /// Vertical distance from the active screen edge in device-independent pixels.
+    pub edge_inset: u8,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -262,8 +266,36 @@ impl Bar {
 }
 
 impl Bar {
+    pub const HEIGHT_DEFAULT: f32 = 40.0;
+    pub const HEIGHT_MIN: f32 = 32.0;
+    pub const HEIGHT_MAX: f32 = 64.0;
+    pub const EDGE_INSET_DEFAULT: u8 = 11;
+    pub const EDGE_INSET_MAX: u8 = 48;
+    pub const ICON_SIZE_DEFAULT: f32 = 26.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+
+    pub fn scale(&self) -> f32 {
+        self.height / Self::HEIGHT_DEFAULT
+    }
+
+    pub fn icon_size_bounds(&self) -> (f32, f32) {
+        let min = (self.height * 0.4).round().clamp(12.0, Self::ICON_SIZE_MIN);
+        let max = (self.height * 0.8).round().max(min);
+        (min, max)
+    }
+
+    /// Resize the bar and scale app icons proportionally from `anchor` (or the current size),
+    /// clamping icons into the valid bounds for the new height.
+    pub fn set_height(&mut self, height: f32, anchor: Option<(f32, f32)>) {
+        let (base_h, base_icon) = anchor.unwrap_or((self.height, self.icon_size));
+        let h = if height.is_finite() { height.clamp(Self::HEIGHT_MIN, Self::HEIGHT_MAX).round() } else { Self::HEIGHT_DEFAULT };
+        self.height = h;
+        let (min, max) = self.icon_size_bounds();
+        let ratio = if base_h.is_finite() && base_h > 0.0 { h / base_h } else { 1.0 };
+        let icon = if base_icon.is_finite() { (base_icon * ratio).round() } else { (Self::ICON_SIZE_DEFAULT * self.scale()).round() };
+        self.icon_size = icon.clamp(min, max);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -503,7 +535,9 @@ impl Default for Bar {
             hide: Hide::Never,
             hide_delay_ms: 400,
             reserve_space: true,
-            icon_size: 26.0,
+            height: Self::HEIGHT_DEFAULT,
+            edge_inset: Self::EDGE_INSET_DEFAULT,
+            icon_size: Self::ICON_SIZE_DEFAULT,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -658,7 +692,11 @@ impl Config {
             f.len() >= 2
         });
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0., Look::THICKEST) } else { 0.62 };
-        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.height = if self.bar.height.is_finite() { self.bar.height.clamp(Bar::HEIGHT_MIN, Bar::HEIGHT_MAX).round() } else { Bar::HEIGHT_DEFAULT };
+        self.bar.edge_inset = self.bar.edge_inset.min(Bar::EDGE_INSET_MAX);
+        let (icon_min, icon_max) = self.bar.icon_size_bounds();
+        self.bar.icon_size =
+            if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(icon_min, icon_max).round() } else { (Bar::ICON_SIZE_DEFAULT * self.bar.scale()).round().clamp(icon_min, icon_max) };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -859,5 +897,37 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+
+    #[test]
+    fn bar_height_and_edge_inset_defaults_clamp_and_scale_icons() {
+        let legacy = Config::parse("[bar]\nicon_size = 28.0\n");
+        assert_eq!((legacy.bar.height, legacy.bar.edge_inset, legacy.bar.icon_size), (40.0, 11, 28.0));
+        assert_eq!(legacy.bar.icon_size_bounds(), (16.0, 32.0));
+
+        let clamped = Config::parse("[bar]\nheight = 120.0\nedge_inset = 99\nicon_size = 99.0\n");
+        assert_eq!((clamped.bar.height, clamped.bar.edge_inset), (Bar::HEIGHT_MAX, Bar::EDGE_INSET_MAX));
+        assert_eq!(clamped.bar.icon_size_bounds(), (16.0, 51.0));
+        assert_eq!(clamped.bar.icon_size, 51.0);
+
+        let small = Config::parse("[bar]\nheight = 10.0\nicon_size = 32.0\n");
+        assert_eq!(small.bar.height, Bar::HEIGHT_MIN);
+        assert_eq!(small.bar.icon_size_bounds(), (13.0, 26.0));
+        assert_eq!(small.bar.icon_size, 26.0);
+
+        // Scrubbing height back and forth with a fixed drag anchor avoids rounding drift.
+        let mut c = Config::default();
+        let anchor = (c.bar.height, c.bar.icon_size);
+        for h in [48.0, 64.0, 32.0, 55.0, 40.0] {
+            c.bar.set_height(h, Some(anchor));
+        }
+        assert_eq!((c.bar.height, c.bar.icon_size), (40.0, 26.0));
+
+        c.bar.set_height(56.0, Some(anchor));
+        c.bar.edge_inset = 0;
+        let roundtrip = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(roundtrip.bar.height, 56.0);
+        assert_eq!(roundtrip.bar.icon_size, 36.0);
+        assert_eq!(roundtrip.bar.edge_inset, 0);
     }
 }

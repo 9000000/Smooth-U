@@ -662,3 +662,4 @@ Windows transparency is off. Using blurred wallpaper. = Windows saydamlığı ka
 Strong tint can hide the glass effect = Yoğun renk cam etkisini gizleyebilir
 Windows animations are off. Icon magnification has its own switch. = Windows animasyonları kapalı. Simge büyütme ayrı ayarlanır.
 Could not open this notification. Try Windows Notification Center. = Windows bildirim merkezinden tekrar deneyin.
+Bar size = Çubuk boyutu

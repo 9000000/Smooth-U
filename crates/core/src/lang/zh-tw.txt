@@ -662,3 +662,4 @@ Windows transparency is off. Using blurred wallpaper. = Windows 已關閉透明�
 Strong tint can hide the glass effect = 著色過強，玻璃效果可能不明顯
 Windows animations are off. Icon magnification has its own switch. = Windows 已關閉動畫。圖示放大可單獨設定。
 Could not open this notification. Try Windows Notification Center. = 無法開啟通知，請在 Windows 通知中心重試。
+Bar size = 懸浮列大小

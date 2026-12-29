@@ -663,3 +663,4 @@ Windows transparency is off. Using blurred wallpaper. = Windows đã tắt độ
 Strong tint can hide the glass effect = Màu quá đậm có thể che hiệu ứng kính
 Windows animations are off. Icon magnification has its own switch. = Windows đã tắt hoạt ảnh. Phóng to biểu tượng có công tắc riêng.
 Could not open this notification. Try Windows Notification Center. = Thử lại trong trung tâm thông báo Windows.
+Bar size = Kích thước thanh ứng dụng

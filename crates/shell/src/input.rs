@@ -522,7 +522,18 @@ impl App {
             }
             // Pointer moves can be coalesced. Commit the actual drop point.
             Grab::Slide(
-                s @ (Slide::Knob(_) | Slide::Wheel(_) | Slide::Position(..) | Slide::HideDelay | Slide::Compact | Slide::CompactInset | Slide::ShadowX | Slide::ShadowY | Slide::ShadowOpacity),
+                s @ (Slide::Knob(_)
+                | Slide::Wheel(_)
+                | Slide::Position(..)
+                | Slide::HideDelay
+                | Slide::Compact
+                | Slide::CompactInset
+                | Slide::ShadowX
+                | Slide::ShadowY
+                | Slide::ShadowOpacity
+                | Slide::BarHeight(..)
+                | Slide::BarInset
+                | Slide::IconSize),
                 r,
                 thick,
             ) if button == Button::Left => self.slide(&s, r, thick, x),
@@ -619,7 +630,15 @@ impl App {
                 c.bar.positions.clone_from(initial);
                 c.bar.position_island(*island, (v * 100.0).round() as u8);
             }),
-            Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::BarHeight(base_h, base_icon) => self.set(|c| {
+                let h = (Bar::HEIGHT_MIN + (Bar::HEIGHT_MAX - Bar::HEIGHT_MIN) * v).round();
+                c.bar.set_height(h, Some((*base_h, *base_icon)));
+            }),
+            Slide::BarInset => self.set(|c| c.bar.edge_inset = (v * f32::from(Bar::EDGE_INSET_MAX)).round() as u8),
+            Slide::IconSize => self.set(|c| {
+                let (min, max) = c.bar.icon_size_bounds();
+                c.bar.icon_size = (min + (max - min) * v).round();
+            }),
         }
     }
 

@@ -663,3 +663,4 @@ Windows transparency is off. Using blurred wallpaper. = Transparência do Window
 Strong tint can hide the glass effect = Uma cor forte pode ocultar o vidro
 Windows animations are off. Icon magnification has its own switch. = Animações do Windows desativadas. A ampliação dos ícones tem controle próprio.
 Could not open this notification. Try Windows Notification Center. = Tente novamente na central de notificações do Windows.
+Bar size = Tamanho da barra

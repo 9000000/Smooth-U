@@ -179,7 +179,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Clock => home::clock_size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
-        What::Clips => clips::size(ctx),
+        What::Clips => clips::size(st, ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
@@ -203,9 +203,16 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+pub fn radius(st: &State, w: &What, h: f32) -> f32 {
     match w {
-        What::Compact | What::Island(_) => (h / 2.0).min(24.0),
+        What::Compact => (h / 2.0).min(24.0),
+        What::Island(i) => {
+            if *i == smooth_core::config::Island::Pill && st.pill() == Pill::Toast {
+                (h / 2.0).min(24.0 * bar::scale(st))
+            } else {
+                h / 2.0
+            }
+        }
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,

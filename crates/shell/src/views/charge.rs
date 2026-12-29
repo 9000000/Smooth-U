@@ -45,22 +45,23 @@ pub(super) fn summary(devices: &[Charge]) -> String {
 }
 
 pub(super) fn charge_rings(f: &mut Flow, st: &State) {
+    let s = f.s;
     // Measure and paint the same full-sized button while the first scan is
     // pending, after disconnects and when the driver reports no battery.
     if st.charges.iter().all(|d| d.percent.is_none()) {
         let glyph = st.charges.first().map_or(g::DEVICE, |d| charge_glyph(d.kind));
         let dim = f.c.dim;
-        f.add(f.h, |ui, r| ui.p.icon(glyph, r, 17.0, dim));
+        f.add_raw(f.h, |ui, r| ui.p.icon(glyph, r, 17.0 * s, dim));
         return;
     }
-    let edge = (f.h - GAUGE) / 2.0;
-    f.gap(edge);
+    let edge = (f.h - GAUGE * s) / 2.0;
+    f.x += edge;
     for (i, (d, percent)) in st.charges.iter().filter_map(Charge::level).enumerate() {
         f.gap(if i > 0 { GAUGE_GAP } else { 0.0 });
         let fill = charge_color(&f.c, d, percent);
         ringed(f, f32::from(percent) / 100.0, fill, charge_glyph(d.kind));
     }
-    f.gap(edge);
+    f.x += edge;
 }
 
 pub(super) fn devices(ui: &mut Ui, mut a: Rect) {

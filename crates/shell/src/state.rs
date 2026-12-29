@@ -140,6 +140,8 @@ pub enum Slide {
     Tint,
     Knob(smooth_core::knob::Knob),
     Wheel(smooth_core::scroll::Dial),
+    BarHeight(f32, f32),
+    BarInset,
     IconSize,
 }
 

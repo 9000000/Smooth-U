@@ -10,9 +10,14 @@ use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
-const INSET: f32 = MARGIN + 3.0;
+
+pub fn inset(st: &State) -> f32 {
+    f32::from(st.cfg.bar.edge_inset)
+}
 /// The strip kept free for the bar.
-pub const STRIP: f32 = INSET + bar::H + MARGIN - 1.0;
+pub fn strip(st: &State) -> f32 {
+    inset(st) + bar::height(st) + MARGIN - 1.0
+}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
@@ -24,10 +29,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
+    let slot = bar::slot(st);
+    let pad = 10.0 * bar::scale(st);
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let (least, room) = (pad + slot, ctx.w - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -72,41 +79,46 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
     let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let edge_inset = inset(st);
+    let bar_h = bar::height(st);
     let place = |p: Placed<Island>| {
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
-            _ => bar::H,
+            _ => bar_h,
         };
         // Panels grow away from the edge.
-        (p.kind, rect(p.x, if bottom { ctx.h - INSET - h } else { INSET }, p.w, h))
+        (p.kind, rect(p.x, if bottom { ctx.h - edge_inset - h } else { edge_inset }, p.w, h))
     };
     placed.into_iter().map(place).collect()
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
-    let inset = MARGIN + bar::pill_height(st) + gap;
+    let mag = if st.cfg.bar.magnify { (st.cfg.bar.icon_size * 0.4).ceil().max(6.0) } else { 0.0 };
+    let gap = 10.0 + mag;
+    let top = inset(st) + bar::pill_height(st) + gap;
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
-    let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
+    let h = size.1.min((ctx.h - top - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - top - h } else { top };
     rect(x, y, w, h)
 }
 
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let bottom = ctx.h - INSET - bar::H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom) - gap - s.1 } else { from.bottom().max(INSET + bar::H) + gap };
+    let clear = inset(st) + bar::height(st);
+    let bottom = ctx.h - clear;
+    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom) - gap - s.1 } else { from.bottom().max(clear) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
-        return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
+    let clear = strip(st);
+    if if bottom { y > ctx.h - clear } else { y < clear } {
+        return above(st, ctx, rect(x, if bottom { ctx.h - clear } else { clear }, 0.0, 0.0), s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -221,7 +233,7 @@ mod tests {
             let r = popover(&st, ctx, button, size);
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
-            assert_eq!(r.bottom(), ctx.h - MARGIN - bar::H - 10.0);
+            assert_eq!(r.bottom(), ctx.h - inset(&st) - bar::height(&st) - 10.0);
         }
     }
     #[test]
@@ -314,6 +326,38 @@ mod tests {
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.y >= MARGIN && r.bottom() < 720.0);
             let r = at(&st, ctx, x, 767.0, (200.0, 300.0));
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
+        }
+    }
+    #[test]
+    fn custom_bar_height_and_edge_inset_shift_islands_strip_and_popovers() {
+        let sh = shared();
+        for edge in [Edge::Bottom, Edge::Top] {
+            for height in [32.0, 40.0, 64.0] {
+                for edge_inset in [0u8, 11, 48] {
+                    let (mut ctx, mut st) = screen(1920.0, 1080.0);
+                    st.cfg.bar.edge = edge;
+                    st.cfg.bar.set_height(height, None);
+                    st.cfg.bar.edge_inset = edge_inset;
+                    st.cfg.repair();
+                    let row = islands(&st, &sh, &mut ctx, None);
+                    assert_eq!(strip(&st), f32::from(edge_inset) + height + MARGIN - 1.0);
+                    for (kind, r) in &row {
+                        assert_eq!(r.h, height, "{kind:?}");
+                        if *kind == Island::ShowDesktop {
+                            assert_eq!(r.w, height);
+                        }
+                        match edge {
+                            Edge::Bottom => assert_eq!(r.bottom(), ctx.h - f32::from(edge_inset)),
+                            Edge::Top => assert_eq!(r.y, f32::from(edge_inset)),
+                        }
+                        let pop = popover(&st, ctx, *r, (456.0, 520.0));
+                        match edge {
+                            Edge::Bottom => assert!(pop.bottom() + 10.0 <= r.y, "pop {pop:?} vs island {r:?}"),
+                            Edge::Top => assert!(pop.y >= r.bottom() + 10.0, "pop {pop:?} vs island {r:?}"),
+                        }
+                    }
+                }
+            }
         }
     }
 }

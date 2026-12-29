@@ -627,7 +627,7 @@ impl Page {
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                 }
                 _ => {
-                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
+                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w || live.sprite.r.h != s.r.h;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
                         holder.Children()?.InsertAtTop(&l.visual)?;
@@ -646,16 +646,16 @@ impl Page {
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
+                    if fresh || changed {
                         // It stands on the edge of the screen; the mark turns around its middle.
                         let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
-                    }
-                    if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                        if s.magnify {
+                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         }
+                    }
+                    if fresh && s.magnify && cx.st.cfg.bar.magnify {
+                        cx.lens.attach(&holder.cast()?, 92.0 * views::bar::scale(cx.st) * k, GROWTH)?;
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
@@ -1023,7 +1023,7 @@ impl Surface {
             glass.over()?;
         }
         if matches!(what, What::Island(Island::Apps) | What::Start) {
-            glass.reach((ABOVE * cx.scale).round());
+            glass.reach((ABOVE * views::bar::scale(cx.st) * cx.scale).round());
         }
         glass.style(style, cx.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
@@ -1048,7 +1048,7 @@ impl Surface {
     }
 
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
     }
     fn step(&mut self, cx: &Cx, how: &Step) -> Result<()> {
         step(cx, &self.glass, &mut self.page, &mut self.old, how, &self.what, self.rect)?;
@@ -1098,6 +1098,9 @@ impl Surface {
         }
     }
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
+        if matches!(self.what, What::Island(Island::Apps) | What::Start) {
+            self.glass.reach((ABOVE * views::bar::scale(cx.st) * cx.scale).round());
+        }
         self.glass.style(style, cx.pal)?;
         for (p, _) in self.old.drain(..) {
             p.remove();

@@ -93,6 +93,7 @@ pub enum Tick {
     /// What an update has left behind can go.
     Clean,
     Save,
+    Reserve,
     Restyle,
     Display,
     LiveBackdrop,
@@ -781,6 +782,10 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
+            Tick::Reserve => {
+                self.reserve();
+                self.look_around();
+            }
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
             Tick::LiveBackdrop => self.restore_backdrop(),
@@ -1375,7 +1380,22 @@ impl App {
         self.st.pal = palette(dark, accent, tint);
         self.st.other = (liquid && self.st.pal.haze.turns.is_some()).then(|| Palette::liquid(!dark, accent, tint));
     }
+    fn sync_icon_size(&mut self) {
+        let max_scale = self.screens.iter().map(|s| s.scale).fold(1.0f32, f32::max);
+        let need = max_scale * (self.st.cfg.bar.icon_size * 1.4).max(32.0);
+        let px = if need > 96.0 {
+            128
+        } else if need > 56.0 {
+            96
+        } else {
+            64
+        };
+        if crate::icons::SIZE.swap(px, Relaxed) != px {
+            self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+        }
+    }
     pub fn restyle(&mut self) {
+        self.sync_icon_size();
         let solid = self.st.solid();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| self.st.needs_wall(s.host_blur));
@@ -1448,10 +1468,6 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
-        let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
-        if crate::icons::SIZE.swap(px, Relaxed) != px {
-            self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
-        }
         self.restyle();
         // Both take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1825,7 +1841,8 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+        let reach = (crate::layout::inset(&self.st) + crate::views::bar::height(&self.st) + 29.0).max(80.0);
+        self.depth(s).is_some_and(|d| (d as f32) < reach * s.scale)
     }
 
     fn power(&mut self) -> bool {
@@ -2572,8 +2589,13 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.height != now.bar.height || was.bar.edge_inset != now.bar.edge_inset {
+            self.later(Tick::Reserve, 120);
+        }
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify {
             self.after(Tick::Restyle, 0);
+        } else if was.bar.height != now.bar.height || was.bar.icon_size != now.bar.icon_size {
+            self.later(Tick::Restyle, 70);
         }
         self.dirty = topic::ALL;
     }

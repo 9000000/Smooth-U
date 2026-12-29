@@ -661,3 +661,4 @@ Windows transparency is off. Using blurred wallpaper. = Windows 투명 효과가
 Strong tint can hide the glass effect = 색이 진하면 유리 효과가 잘 보이지 않습니다
 Windows animations are off. Icon magnification has its own switch. = Windows 애니메이션이 꺼져 있습니다. 아이콘 확대는 따로 설정할 수 있습니다.
 Could not open this notification. Try Windows Notification Center. = Windows 알림 센터에서 다시 시도하세요.
+Bar size = 바 크기

@@ -40,7 +40,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
     let h = PAD * 2.0 + 48.0 + 12.0 + list_height(st, true) + 10.0 + 40.0;
-    (640.0f32.min(ctx.w - 24.0), h.min(ctx.h - 82.0))
+    (640.0f32.min(ctx.w - 24.0), h.min((ctx.h - (crate::layout::strip(st) + 24.0)).max(200.0)))
 }
 
 fn grid(st: &State) -> Vec<Vec<String>> {

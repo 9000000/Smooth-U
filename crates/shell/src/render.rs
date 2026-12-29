@@ -401,7 +401,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -496,7 +496,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let sh = &gfx.shared;
     let mut ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        None => (1920.0, (layout::inset(st) + views::bar::pill_height(st) + 80.0).max(130.0)),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -514,13 +514,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, r, views::radius(st, &what, r.h));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(st, x, r.h));
                 view(p, st, ctx, x, r);
             }
         }
@@ -616,6 +616,37 @@ fn player_and_sponsor_controls() -> Result<()> {
             }
         }
     })?;
+    Ok(())
+}
+
+#[test]
+fn bar_size_and_edge_inset_controls_render_cleanly() -> Result<()> {
+    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+    let _queue =
+        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+    let gfx = Gfx::new()?;
+    let mut st = demo(true, None, None);
+    let ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920., h: 1080. };
+    gfx.shared.cut();
+    gfx.offscreen(640, 2200, 1., |p| {
+        let mut ui = Ui::new(p, &st, &st.pal, ctx);
+        views::body(&mut ui, &What::Settings(Page::Bar));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::BarHeight(..)))));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::BarInset))));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::IconSize))));
+    })?;
+    assert!(gfx.shared.cut().is_empty());
+    for (height, inset) in [(32.0, 0), (40.0, 11), (64.0, 48)] {
+        st.cfg.bar.set_height(height, None);
+        st.cfg.bar.edge_inset = inset;
+        st.cfg.repair();
+        gfx.shared.cut();
+        let (w, h, px) = paint(&gfx, &st, &[], 1.0)?;
+        assert_eq!(w, 1920);
+        assert!(h >= (f32::from(inset) + height) as u32);
+        assert!(!px.is_empty());
+        assert!(gfx.shared.cut().is_empty(), "cut text at height={height}, inset={inset}");
+    }
     Ok(())
 }
 
