@@ -27,6 +27,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
+        What::Window(h) => {
+            let keys = st.owner.get(h).and_then(|id| preview_player(st, id)).map_or(0.0, |_| TRANSPORT);
+            (236.0 + 20.0, (176.0 + 20.0 + keys).min(max))
+        }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -60,6 +64,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let i = match w {
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
+        What::Window(h) => return single_window(ui, *h),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
                 preview(ui, w, ui.p.area(), false, None);
@@ -467,10 +472,19 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
 
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
+    let list = ui.st.windows_on(id, ui.ctx.monitor);
+    let player = preview_player(ui.st, id);
+    draw_window_list(ui, &list, player);
+}
+/// One specific window, shown when hovering a split bar button.
+fn single_window(ui: &mut Ui, hwnd: isize) {
+    let list: Vec<&Win> = ui.st.wins.iter().filter(|w| w.hwnd == hwnd).collect();
+    let player = ui.st.owner.get(&hwnd).and_then(|id| preview_player(ui.st, id));
+    draw_window_list(ui, &list, player);
+}
+fn draw_window_list(ui: &mut Ui, list: &[&Win], player: Option<&Player>) {
     let (st, c) = (ui.st, ui.c);
-    let list = st.windows_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
-    let player = preview_player(st, id);
     if let Some(p) = player {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
         let cmd = |b| Cmd::Preview(p.key, b);
@@ -602,7 +616,7 @@ mod tests {
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
-        let mut ctx = Ctx { flat: false, w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
+        let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1, ..Default::default() };
         let what = What::Windows("Player".into());
         let height = size(&st, ctx, &what).1;
         st.cfg.home.media = false;

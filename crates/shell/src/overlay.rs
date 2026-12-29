@@ -218,7 +218,7 @@ impl Overlay {
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
         let o = Overlay {
-            ctx: Ctx { flat: false, apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx: Ctx { monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale, ..Default::default() },
             m: m.clone(),
             scale,
             show,
@@ -538,7 +538,7 @@ impl Overlay {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
-                    let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
+                    let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_) | What::Window(_), What::Windows(_) | What::Window(_)));
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
@@ -922,14 +922,17 @@ impl Overlay {
     }
     /// Something of the stash hangs on the pointer. Screens next to each other show their part of it.
     pub fn hold(&mut self, motion: Motion, b: &Bitmap, size: (f32, f32), at: (i32, i32), lean: f32) -> Result<()> {
+        self.hold_at(motion, b, size, at, lean, (0.5, 0.86))
+    }
+    /// Something hangs on the pointer with an explicit anchor ratio `(px, py)` in `0..=1`.
+    pub fn hold_at(&mut self, motion: Motion, b: &Bitmap, size: (f32, f32), at: (i32, i32), lean: f32, pivot: (f32, f32)) -> Result<()> {
         let k = self.scale;
         if self.held.is_none() {
             if !self.touches(size, at) {
                 return Ok(());
             }
             let (w, h) = ((size.0 * k).round(), (size.1 * k).round());
-            // By its lower part, so that the place it goes to can be seen.
-            let v = Held::new(&self.gfx, b, (w, h), (w / 2.0, h * 0.86), k, motion.follow())?;
+            let v = Held::new(&self.gfx, b, (w, h), (w * pivot.0, h * pivot.1), k, motion.follow())?;
             self.panels.Children()?.InsertAtTop(&v.root)?;
             self.held = Some(v);
             // Over windows that stay on top as well.

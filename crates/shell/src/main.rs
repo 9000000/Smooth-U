@@ -18,6 +18,7 @@ mod search;
 mod state;
 mod surface;
 mod take;
+mod tray;
 mod ui;
 mod uia;
 mod update;

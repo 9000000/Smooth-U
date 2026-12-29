@@ -41,6 +41,8 @@ pub enum What {
     Weather,
     /// The windows of one app.
     Windows(String),
+    /// One open window, shown on hover in per-window bar mode.
+    Window(isize),
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
@@ -63,6 +65,8 @@ pub enum Quick {
 pub enum Menu {
     Folder(String),
     App(String),
+    /// Right-click menu for a single split window button on the bar.
+    AppWindow(String, isize),
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
@@ -142,6 +146,7 @@ pub enum Slide {
     Wheel(smooth_core::scroll::Dial),
     BarHeight(f32, f32),
     BarInset,
+    BarFontScale,
     IconSize,
 }
 
@@ -198,6 +203,8 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    /// Taskbar click on a single split window: activate/restore, or minimize when already active.
+    BarWindow(isize),
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
@@ -386,6 +393,9 @@ pub enum Pill {
 pub struct State {
     pub folder: Option<String>,
     pub pin_drag: Option<crate::pins::Drag>,
+    pub tray_drag: Option<crate::tray::Drag>,
+    /// Monitor whose tray overflow flyout (`What::Widget(Island::Tray)`) is currently open.
+    pub tray_open: Option<isize>,
     pub input: os::language::Status,
     pub preview: crate::arrange::Preview,
     pub cfg: Config,
@@ -410,6 +420,8 @@ pub struct State {
     pub attention: HashSet<isize>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
+    /// Stable display order of open windows so split buttons do not reorder on focus.
+    pub window_order: Vec<isize>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
@@ -490,6 +502,8 @@ impl State {
         State {
             folder: None,
             pin_drag: None,
+            tray_drag: None,
+            tray_open: None,
             input: Default::default(),
             preview: Default::default(),
             other: None,
@@ -511,6 +525,7 @@ impl State {
             agents: None,
             tasks: vec![],
             order: vec![],
+            window_order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),
@@ -657,6 +672,16 @@ impl State {
             return self.tasks.clone();
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+    }
+    /// The windows of `task` in stable display order (not Z-order).
+    pub fn ordered_windows(&self, task: &Task) -> Vec<isize> {
+        let mut out: Vec<isize> = self.window_order.iter().copied().filter(|h| task.windows.contains(h)).collect();
+        for &h in task.windows.iter().rev() {
+            if !out.contains(&h) {
+                out.push(h);
+            }
+        }
+        out
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {

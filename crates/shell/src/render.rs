@@ -88,6 +88,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-grouped" => {
+            st.cfg.bar.app_buttons = smooth_core::config::AppButtons::Grouped;
+            return Some(vec![]);
+        }
+        "bar-split" => {
+            st.cfg.bar.app_buttons = smooth_core::config::AppButtons::Split;
+            st.cfg.bar.order = Config::default().bar.order;
+            return Some(vec![]);
+        }
+        "bar-font" => {
+            st.cfg.bar.app_buttons = smooth_core::config::AppButtons::Grouped;
+            st.cfg.bar.font_scale = 125;
+            return Some(vec![]);
+        }
+        "bar-tray" => {
+            st.cfg.bar.order = Config::default().bar.order;
+            return Some(vec![]);
+        }
+        "bar-tray-all" => {
+            st.cfg.bar.order = Config::default().bar.order;
+            st.cfg.bar.tray_show_all = true;
+            return Some(vec![]);
+        }
+        "tray" => What::Widget(Island::Tray),
         "desktop-music" => {
             let t = st.track.as_mut()?;
             t.app = std::env::var("SMOOTH_RENDER_PLAYER").unwrap_or_else(|_| "cloudmusic.exe".into());
@@ -356,7 +380,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, ..Default::default() };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -494,7 +518,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, ..Default::default() };
     let (w, h) = match list.first() {
         None => (1920.0, (layout::inset(st) + views::bar::pill_height(st) + 80.0).max(130.0)),
         Some(x) => {
@@ -537,7 +561,7 @@ fn charge_and_motion_controls_render_in_all_materials() -> Result<()> {
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     let gfx = Gfx::new()?;
     let mut st = demo(true, None, None);
-    let ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920., h: 1080. };
+    let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080., ..Default::default() };
     for material in Glass::ALL {
         st.cfg.look.glass = *material;
         gfx.offscreen(640, 1800, 1., |p| {
@@ -586,7 +610,7 @@ fn player_and_sponsor_controls() -> Result<()> {
     let gfx = Gfx::new()?;
     let mut st = demo(false, None, None);
     pick(&mut st, "desktop-music").unwrap();
-    let ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920., h: 1080. };
+    let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080., ..Default::default() };
     gfx.offscreen(640, 900, 1., |p| {
         let home = view(p, &st, ctx, &What::Home, rect(0., 0., 456., 900.));
         let sliders: Vec<_> = home.spots.iter().filter(|s| matches!(s.act, Act::Slide(_))).collect();
@@ -626,26 +650,53 @@ fn bar_size_and_edge_inset_controls_render_cleanly() -> Result<()> {
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     let gfx = Gfx::new()?;
     let mut st = demo(true, None, None);
-    let ctx = Ctx { flat: false, apps: 10, monitor: 1, w: 1920., h: 1080. };
+    let ctx = Ctx { apps: 10, monitor: 1, w: 1920., h: 1080., ..Default::default() };
     gfx.shared.cut();
     gfx.offscreen(640, 2200, 1., |p| {
         let mut ui = Ui::new(p, &st, &st.pal, ctx);
         views::body(&mut ui, &What::Settings(Page::Bar));
         assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::BarHeight(..)))));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::BarFontScale))));
         assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::BarInset))));
         assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::IconSize))));
+        assert!(ui.out.spots.iter().any(|s| s.label == tr("Grouped")));
+        assert!(ui.out.spots.iter().any(|s| s.label == tr("Per window")));
+        assert!(ui.out.spots.iter().any(|s| s.label == tr("Show all tray icons")));
     })?;
     assert!(gfx.shared.cut().is_empty());
-    for (height, inset) in [(32.0, 0), (40.0, 11), (64.0, 48)] {
-        st.cfg.bar.set_height(height, None);
-        st.cfg.bar.edge_inset = inset;
-        st.cfg.repair();
-        gfx.shared.cut();
-        let (w, h, px) = paint(&gfx, &st, &[], 1.0)?;
-        assert_eq!(w, 1920);
-        assert!(h >= (f32::from(inset) + height) as u32);
-        assert!(!px.is_empty());
-        assert!(gfx.shared.cut().is_empty(), "cut text at height={height}, inset={inset}");
+    // Render tray flyout (both populated overflow and empty drop-target state) with zero text clipping.
+    let tray_size = views::size(&st, &gfx.shared, ctx, &What::Widget(Island::Tray));
+    assert!(tray_size.0 >= 120.0 && tray_size.1 >= 48.0);
+    gfx.offscreen(tray_size.0.ceil() as u32, tray_size.1.ceil() as u32, 1.0, |p| {
+        let mut ui = Ui::new(p, &st, &st.pal, ctx);
+        views::draw(&mut ui, &What::Widget(Island::Tray));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Tray(_))));
+    })?;
+    assert!(gfx.shared.cut().is_empty());
+    st.cfg.bar.tray_pins = st.tray.iter().map(|t| t.pin_key.clone()).collect();
+    st.tray_drag = Some(crate::tray::Drag { key: st.tray[0].pin_key.clone(), origin: crate::tray::Origin::Bar, target: Some(crate::tray::Target::Overflow) });
+    let drop_size = views::size(&st, &gfx.shared, ctx, &What::Widget(Island::Tray));
+    gfx.offscreen(drop_size.0.ceil() as u32, drop_size.1.ceil() as u32, 1.0, |p| {
+        let mut ui = Ui::new(p, &st, &st.pal, ctx);
+        views::draw(&mut ui, &What::Widget(Island::Tray));
+    })?;
+    assert!(gfx.shared.cut().is_empty());
+    st.tray_drag = None;
+    st.cfg.bar.tray_pins = vec!["app:evkey:1".into(), "app:discord:1".into()];
+    for mode in smooth_core::config::AppButtons::ALL {
+        st.cfg.bar.app_buttons = *mode;
+        for (height, inset, font_scale) in [(32.0, 0, 80), (40.0, 11, 100), (64.0, 48, 140)] {
+            st.cfg.bar.set_height(height, None);
+            st.cfg.bar.edge_inset = inset;
+            st.cfg.bar.font_scale = font_scale;
+            st.cfg.repair();
+            gfx.shared.cut();
+            let (w, h, px) = paint(&gfx, &st, &[], 1.0)?;
+            assert_eq!(w, 1920);
+            assert!(h >= (f32::from(inset) + height) as u32);
+            assert!(!px.is_empty());
+            assert!(gfx.shared.cut().is_empty(), "cut text at mode={mode:?}, height={height}, inset={inset}, font={font_scale}");
+        }
     }
     Ok(())
 }
@@ -655,7 +706,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.general.language = smooth_core::i18n::language_code().into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Tray, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -858,5 +909,35 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
+    // Synthetic system tray icons: 2 pinned on the bar + 4 hidden in the overflow flyout.
+    let demo_tray = [
+        ("app:evkey:1", "EVKey (Vietnamese)", [0x4c, 0x9e, 0xff]),
+        ("app:discord:1", "Discord", [0xf2, 0x65, 0x58]),
+        ("app:steam:1", "Steam", [0x82, 0x4b, 0x1b]),
+        ("app:defender:1", "Windows Security", [0xd4, 0x8a, 0x2c]),
+        ("app:nvidia:1", "NVIDIA Settings", [0x3c, 0xb8, 0x76]),
+        ("app:onedrive:1", "OneDrive - Up to date", [0xe6, 0x9c, 0x28]),
+    ];
+    for (idx, (key, tip, [b, g, r])) in demo_tray.into_iter().enumerate() {
+        let mut bgra = Vec::with_capacity(24 * 24 * 4);
+        for y in 0..24i32 {
+            for x in 0..24i32 {
+                let d = ((x as f32 - 11.5).hypot(y as f32 - 11.5) - 9.5).max(0.0);
+                let a = ((1.0 - d).clamp(0.0, 1.0) * 255.0) as u8;
+                let inner = (x as f32 - 11.5).hypot(y as f32 - 11.5) < 4.5;
+                let (bb, gg, rr) = if inner { (255, 255, 255) } else { (b, g, r) };
+                let p = |v: u8| ((u16::from(v) * u16::from(a) + 127) / 255) as u8;
+                bgra.extend_from_slice(&[p(bb), p(gg), p(rr), a]);
+            }
+        }
+        let px = Arc::new(Pixels { w: 24, h: 24, bgra: bgra.clone() });
+        st.icons.borrow_mut().insert(format!("tray:{idx}"), Some(Bitmap::new(24, 24, bgra)));
+        let mut icon = os::tray::Icon::default();
+        icon.pin_key = key.into();
+        icon.tip = tip.into();
+        icon.image = Some(px);
+        st.tray.push(icon);
+    }
+    st.cfg.bar.tray_pins = vec!["app:evkey:1".into(), "app:discord:1".into()];
     st
 }

@@ -79,7 +79,9 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Start | What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some()
+                        || matches!(w, What::Start | What::Widget(smooth_core::config::Island::Apps | smooth_core::config::Island::Tray)))
+                    .then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -155,6 +157,7 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::BarWindow(h) => self.bar_window(h),
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
@@ -386,6 +389,9 @@ impl App {
                 }
             }
             Act::Tray(i) => {
+                if at.slot == Slot::Bar(smooth_core::config::Island::Tray) && self.panel() == Some(&What::Widget(smooth_core::config::Island::Tray)) {
+                    self.close(false);
+                }
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
                 if !again {
                     self.tray_click = Some((i, Instant::now()));
@@ -393,7 +399,12 @@ impl App {
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
-            Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::TrayMenu(i) => {
+                if at.slot == Slot::Bar(smooth_core::config::Island::Tray) && self.panel() == Some(&What::Widget(smooth_core::config::Island::Tray)) {
+                    self.close(false);
+                }
+                self.tray_icon(i, at, tray::Click::Right);
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -508,6 +519,19 @@ impl App {
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
             }
+        }
+    }
+    /// A click on a single split window button: bring it forward, or minimize it if already active.
+    fn bar_window(&mut self, h: isize) {
+        let away = self.st.wins.iter().any(|x| x.hwnd == h && x.minimized);
+        let key = format!("win:{h}");
+        self.close(false);
+        if self.st.active == h && !away {
+            self.poke(&key, Poke::Dip);
+            wins::minimize(h);
+        } else {
+            self.poke(&key, Poke::Hop(STEP));
+            wins::activate(h);
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.

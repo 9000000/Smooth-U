@@ -37,6 +37,19 @@ pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
 }
 
+/// Keeps open windows in a stable order: closed windows leave, newly opened ones join at the end,
+/// and switching focus never moves buttons around.
+pub fn order_windows(order: &mut Vec<isize>, windows: &[isize]) {
+    let mut seen = std::collections::HashSet::new();
+    order.retain(|h| windows.contains(h) && seen.insert(*h));
+    // Older windows are at the back of `windows`, so walk in reverse when discovering several at once.
+    for &h in windows.iter().rev() {
+        if seen.insert(h) {
+            order.push(h);
+        }
+    }
+}
+
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
 /// one that was used last. `windows` are front to back.
 pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
@@ -297,5 +310,18 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+
+    #[test]
+    fn window_order_survives_focus_changes() {
+        let mut order = vec![];
+        order_windows(&mut order, &[30, 20, 10]);
+        assert_eq!(order, [10, 20, 30]);
+        // Focusing window 10 moves it to the front of Z-order, but bar order stays fixed.
+        order_windows(&mut order, &[10, 30, 20]);
+        assert_eq!(order, [10, 20, 30]);
+        // Closing 20 and opening 40 removes 20 and appends 40 at the end.
+        order_windows(&mut order, &[40, 10, 30]);
+        assert_eq!(order, [10, 30, 40]);
     }
 }

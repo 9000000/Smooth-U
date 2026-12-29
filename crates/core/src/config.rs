@@ -22,6 +22,11 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// How open apps appear on the bar: compact icons, one expanded button per app,
+    /// or one expanded button per open window.
+    AppButtons { Icons, Grouped, Split }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -234,8 +239,12 @@ pub struct Bar {
     pub height: f32,
     /// Vertical distance from the active screen edge in device-independent pixels.
     pub edge_inset: u8,
+    /// Bar text size multiplier as a percentage (80–140).
+    pub font_scale: u8,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// How open applications appear on the bar.
+    pub app_buttons: AppButtons,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -249,19 +258,63 @@ pub struct Bar {
     pub collapsed: [bool; 3],
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Show every available tray icon directly on the bar instead of hiding unpinned ones under the chevron.
+    pub tray_show_all: bool,
 }
 
 impl Bar {
+    pub fn ensure_tray_island(&mut self) {
+        if !self.order.contains(&Island::Tray) {
+            let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.order.insert(at, Island::Tray);
+        }
+    }
+
+    pub fn set_tray_show_all(&mut self, on: bool) {
+        self.tray_show_all = on;
+        if on {
+            self.ensure_tray_island();
+        }
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
+            self.ensure_tray_island();
+        }
+    }
+
+    pub fn unpin_tray(&mut self, key: &str) {
+        self.tray_pins.retain(|k| k != key);
+    }
+
+    /// Pin or move `key` to visual slot `visual_index` among `visible_bar_keys`,
+    /// keeping offline pinned entries in place.
+    pub fn pin_tray_at(&mut self, key: &str, visual_index: usize, visible_bar_keys: &[&str], seed_order: bool) {
+        if !seed_order && self.tray_pins.iter().any(|k| k == key) {
+            if let Some(cur) = visible_bar_keys.iter().position(|&k| k == key) {
+                if visual_index == cur || visual_index == cur + 1 {
+                    self.ensure_tray_island();
+                    return;
+                }
             }
         }
+        if seed_order {
+            for &k in visible_bar_keys {
+                if !self.tray_pins.iter().any(|p| p == k) {
+                    self.tray_pins.push(k.to_owned());
+                }
+            }
+        }
+        let anchor = visible_bar_keys.get(visual_index..).and_then(|rest| rest.iter().copied().find(|&k| k != key));
+        self.tray_pins.retain(|k| k != key);
+        match anchor.and_then(|next| self.tray_pins.iter().position(|k| k == next)) {
+            Some(pos) => self.tray_pins.insert(pos, key.to_owned()),
+            None => self.tray_pins.push(key.to_owned()),
+        }
+        self.ensure_tray_island();
     }
 }
 
@@ -271,12 +324,19 @@ impl Bar {
     pub const HEIGHT_MAX: f32 = 64.0;
     pub const EDGE_INSET_DEFAULT: u8 = 11;
     pub const EDGE_INSET_MAX: u8 = 48;
+    pub const FONT_SCALE_DEFAULT: u8 = 100;
+    pub const FONT_SCALE_MIN: u8 = 80;
+    pub const FONT_SCALE_MAX: u8 = 140;
     pub const ICON_SIZE_DEFAULT: f32 = 26.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 
     pub fn scale(&self) -> f32 {
         self.height / Self::HEIGHT_DEFAULT
+    }
+
+    pub fn font_scale(&self) -> f32 {
+        f32::from(self.font_scale) / 100.0
     }
 
     pub fn icon_size_bounds(&self) -> (f32, f32) {
@@ -525,7 +585,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai, ShowDesktop],
+            order: vec![Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai, ShowDesktop],
             input_language: true,
             shadow: BarShadow::default(),
             positions: BTreeMap::new(),
@@ -537,7 +597,9 @@ impl Default for Bar {
             reserve_space: true,
             height: Self::HEIGHT_DEFAULT,
             edge_inset: Self::EDGE_INSET_DEFAULT,
+            font_scale: Self::FONT_SCALE_DEFAULT,
             icon_size: Self::ICON_SIZE_DEFAULT,
+            app_buttons: AppButtons::Icons,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -549,6 +611,7 @@ impl Default for Bar {
             start_folders: vec![],
             collapsed: [false; 3],
             tray_pins: vec![],
+            tray_show_all: false,
         }
     }
 }
@@ -694,6 +757,7 @@ impl Config {
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0., Look::THICKEST) } else { 0.62 };
         self.bar.height = if self.bar.height.is_finite() { self.bar.height.clamp(Bar::HEIGHT_MIN, Bar::HEIGHT_MAX).round() } else { Bar::HEIGHT_DEFAULT };
         self.bar.edge_inset = self.bar.edge_inset.min(Bar::EDGE_INSET_MAX);
+        self.bar.font_scale = self.bar.font_scale.clamp(Bar::FONT_SCALE_MIN, Bar::FONT_SCALE_MAX);
         let (icon_min, icon_max) = self.bar.icon_size_bounds();
         self.bar.icon_size =
             if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(icon_min, icon_max).round() } else { (Bar::ICON_SIZE_DEFAULT * self.bar.scale()).round().clamp(icon_min, icon_max) };
@@ -844,6 +908,37 @@ mod tests {
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
     }
+
+    #[test]
+    fn tray_pin_reorder_unpin_and_show_all_round_trip() {
+        let mut c = Config::default();
+        assert!(c.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
+        assert!(!c.bar.tray_show_all);
+        c.bar.tray_pins = vec!["a".into(), "offline".into(), "b".into(), "c".into()];
+        let vis = ["a", "b", "c"];
+        // Dragging `c` before `a` keeps offline entry next to `a`.
+        c.bar.pin_tray_at("c", 0, &vis, false);
+        assert_eq!(c.bar.tray_pins, ["c", "a", "offline", "b"]);
+        // Dragging a new overflow icon between `a` and `b`.
+        let vis = ["c", "a", "b"];
+        c.bar.pin_tray_at("new", 2, &vis, false);
+        assert_eq!(c.bar.tray_pins, ["c", "a", "offline", "new", "b"]);
+        // Dropping on itself is a no-op for visible order.
+        let vis = ["c", "a", "new", "b"];
+        c.bar.pin_tray_at("a", 1, &vis, false);
+        assert_eq!(c.bar.tray_pins.iter().filter(|k| *k != "offline").collect::<Vec<_>>(), ["c", "a", "new", "b"]);
+        // Unpin removes only that key.
+        c.bar.unpin_tray("new");
+        assert_eq!(c.bar.tray_pins, ["c", "a", "offline", "b"]);
+        // Seeding order in show_all mode keeps relative order of unpinned icons.
+        let mut all = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
+        all.bar.set_tray_show_all(true);
+        assert!(all.bar.tray_show_all);
+        assert!(all.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
+        all.bar.pin_tray_at("z", 1, &["x", "y", "z"], true);
+        assert_eq!(all.bar.tray_pins, ["x", "z", "y"]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
+    }
     #[test]
     fn old_smooth_u_settings_survive_upgrade() {
         let cfg = Config::parse(
@@ -925,9 +1020,18 @@ mod tests {
 
         c.bar.set_height(56.0, Some(anchor));
         c.bar.edge_inset = 0;
+        c.bar.font_scale = 125;
+        c.bar.app_buttons = AppButtons::Split;
         let roundtrip = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(roundtrip.bar.height, 56.0);
         assert_eq!(roundtrip.bar.icon_size, 36.0);
         assert_eq!(roundtrip.bar.edge_inset, 0);
+        assert_eq!(roundtrip.bar.font_scale, 125);
+        assert_eq!(roundtrip.bar.app_buttons, AppButtons::Split);
+
+        let low_font = Config::parse("[bar]\nfont_scale = 20\napp_buttons = \"grouped\"\n");
+        assert_eq!((low_font.bar.font_scale, low_font.bar.app_buttons), (Bar::FONT_SCALE_MIN, AppButtons::Grouped));
+        let high_font = Config::parse("[bar]\nfont_scale = 250\n");
+        assert_eq!((high_font.bar.font_scale, high_font.bar.app_buttons), (Bar::FONT_SCALE_MAX, AppButtons::Icons));
     }
 }

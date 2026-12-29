@@ -1504,6 +1504,8 @@ impl App {
         self.release_start();
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.tray_drag = None;
+        self.st.tray_open = None;
         self.st.preview = Default::default();
         self.gfx.recover();
         if self.build().is_ok() {
@@ -1668,10 +1670,12 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        let hwnds: Vec<isize> = list.iter().map(|w| w.hwnd).collect();
+        smooth_core::tasks::order_windows(&mut st.window_order, &hwnds);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
-        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) || matches!(self.panel(), Some(What::Window(h)) if !self.st.wins.iter().any(|w| w.hwnd == *h)) {
             self.close(!self.soft);
         }
         if let Some(p) = &self.passing {
@@ -1976,11 +1980,18 @@ impl App {
             What::Widget(i) => *i,
             What::Clock | What::Weather | What::Quick(_) => Island::Status,
             What::Start => Island::Apps,
-            What::Windows(_) => Island::Apps,
+            What::Windows(_) | What::Window(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
+            if what == What::Widget(Island::Tray) {
+                if let Some(bar) = s.surface(Slot::Bar(Island::Tray)) {
+                    let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(What::Widget(Island::Tray))));
+                    return Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)));
+                }
+                return s.island(Island::Status).or_else(|| s.island(Island::Pill));
+            }
             if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
@@ -1998,6 +2009,11 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        let next_tray_open = matches!(what, What::Widget(Island::Tray)).then_some(monitor);
+        if self.st.tray_open != next_tray_open {
+            self.st.tray_open = next_tray_open;
+            self.dirty |= topic::TRAY;
+        }
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
@@ -2031,6 +2047,11 @@ impl App {
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.release_start();
+        let next_tray_open = matches!(what, What::Widget(Island::Tray)).then_some(monitor);
+        if self.st.tray_open != next_tray_open {
+            self.st.tray_open = next_tray_open;
+            self.dirty |= topic::TRAY;
+        }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2105,6 +2126,9 @@ impl App {
         self.shown.tip = None;
         let origin = self.release_start();
         let Some(p) = self.shown.panel.take() else { return };
+        if self.st.tray_open.take().is_some() || self.st.tray_drag.take().is_some() {
+            self.dirty |= topic::TRAY;
+        }
         if p.what == What::Switcher {
             self.clear_switch();
         }
@@ -2261,7 +2285,7 @@ impl App {
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
-        self.panel() == Some(&What::Quick(Quick::Main))
+        matches!(self.panel(), Some(What::Widget(Island::Tray) | What::Quick(Quick::Main)))
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
@@ -2335,6 +2359,14 @@ impl App {
                 drop(icons);
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
+                if self.st.tray_drag.is_none() {
+                    if let Some(mon) = self.shown.panel.as_ref().filter(|p| p.what == What::Widget(Island::Tray)).map(|p| p.monitor) {
+                        let ctx = self.screen(mon).map(|s| s.ctx).unwrap_or_default();
+                        if crate::tray::partition(&self.st, ctx).overflow.is_empty() {
+                            self.close(false);
+                        }
+                    }
+                }
             }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
@@ -2596,6 +2628,14 @@ impl App {
             self.after(Tick::Restyle, 0);
         } else if was.bar.height != now.bar.height || was.bar.icon_size != now.bar.icon_size {
             self.later(Tick::Restyle, 70);
+        }
+        if self.st.tray_drag.is_none() && (was.bar.tray_pins != now.bar.tray_pins || was.bar.tray_show_all != now.bar.tray_show_all || was.bar.order != now.bar.order) {
+            if let Some(mon) = self.shown.panel.as_ref().filter(|p| p.what == What::Widget(Island::Tray)).map(|p| p.monitor) {
+                let ctx = self.screen(mon).map(|s| s.ctx).unwrap_or_default();
+                if !now.bar.order.contains(&Island::Tray) || crate::tray::partition(&self.st, ctx).overflow.is_empty() {
+                    self.close(false);
+                }
+            }
         }
         self.dirty = topic::ALL;
     }

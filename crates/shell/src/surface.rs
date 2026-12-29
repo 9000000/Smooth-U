@@ -627,7 +627,7 @@ impl Page {
                     d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                 }
                 _ => {
-                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w || live.sprite.r.h != s.r.h;
+                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w || live.sprite.r.h != s.r.h || live.sprite.magnify != s.magnify;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
                         holder.Children()?.InsertAtTop(&l.visual)?;
@@ -650,12 +650,15 @@ impl Page {
                         // It stands on the edge of the screen; the mark turns around its middle.
                         let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
-                        if s.magnify {
-                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        }
+                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                     }
-                    if fresh && s.magnify && cx.st.cfg.bar.magnify {
-                        cx.lens.attach(&holder.cast()?, 92.0 * views::bar::scale(cx.st) * k, GROWTH)?;
+                    if fresh || live.sprite.magnify != s.magnify {
+                        if s.magnify && cx.st.cfg.bar.magnify {
+                            cx.lens.attach(&holder.cast()?, 92.0 * views::bar::scale(cx.st) * k, GROWTH)?;
+                        } else {
+                            holder.StopAnimation(h!("Scale"))?;
+                            holder.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 })?;
+                        }
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;

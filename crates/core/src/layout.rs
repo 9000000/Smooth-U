@@ -64,6 +64,89 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     }
 }
 
+/// Resolved layout for the Apps island on one screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppsFit {
+    /// How many entries fit directly on the bar.
+    pub count: usize,
+    /// Width of each expanded (open) entry; equals `slot` when collapsed to icons only.
+    pub wide: f32,
+    /// Whether overflow leaves room for the "more apps" button.
+    pub overflow: bool,
+}
+
+/// Fits a sequence of app entries where `open[i]` marks an open entry that wants to expand.
+/// Expands open entries up to `wide_max`, smoothly compresses down to `wide_min` when tight,
+/// then collapses to compact `slot` icons before overflowing into the "more" button.
+pub fn fit_app_buttons(open: &[bool], slot: f32, wide_max: f32, wide_min: f32, pad: f32, room: f32) -> AppsFit {
+    let n = open.len();
+    let open_n = open.iter().filter(|&&o| o).count();
+    let closed_n = n - open_n;
+    let avail = (room - pad).max(0.0);
+    if open_n == 0 || wide_max <= slot {
+        let count = fit_apps(n, slot, pad, room);
+        return AppsFit { count, wide: slot, overflow: count < n };
+    }
+    let closed_w = closed_n as f32 * slot;
+    if closed_w + open_n as f32 * wide_max <= avail {
+        return AppsFit { count: n, wide: wide_max, overflow: false };
+    }
+    let shrunk = ((avail - closed_w) / open_n as f32).floor();
+    if shrunk >= wide_min.max(slot) {
+        return AppsFit { count: n, wide: shrunk.min(wide_max), overflow: false };
+    }
+    if (n as f32) * slot <= avail {
+        return AppsFit { count: n, wide: slot, overflow: false };
+    }
+    let count = fit_apps(n, slot, pad, room);
+    AppsFit { count, wide: slot, overflow: count < n }
+}
+
+/// Partition of available system tray icons between the bar island and the overflow flyout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayPartition {
+    pub bar: Vec<usize>,
+    pub overflow: Vec<usize>,
+    pub chevron: bool,
+}
+
+/// Splits `available` tray icons `(pin_key, tray_index)` into bar vs overflow flyout,
+/// guaranteeing every available icon appears in exactly one list.
+pub fn partition_tray(available: &[(&str, usize)], pins: &[String], show_all: bool, max_bar: usize) -> TrayPartition {
+    let mut used = vec![false; available.len()];
+    let mut pinned = Vec::new();
+    for key in pins {
+        for (pos, &(pin_key, idx)) in available.iter().enumerate() {
+            if !used[pos] && pin_key == key {
+                used[pos] = true;
+                pinned.push(idx);
+            }
+        }
+    }
+    let mut unpinned = Vec::new();
+    for (pos, &(_, idx)) in available.iter().enumerate() {
+        if !used[pos] {
+            unpinned.push(idx);
+        }
+    }
+    let (mut bar, mut overflow) = if show_all {
+        pinned.extend(unpinned);
+        (pinned, Vec::new())
+    } else {
+        (pinned, unpinned)
+    };
+    let chevron = !overflow.is_empty() || bar.len() > max_bar;
+    if chevron {
+        let cap = max_bar.saturating_sub(1);
+        if bar.len() > cap {
+            let mut spilled = bar.split_off(cap);
+            spilled.extend(overflow);
+            overflow = spilled;
+        }
+    }
+    TrayPartition { bar, overflow, chevron }
+}
+
 /// Where a dragged thing belongs, given the centres of all things in order (its own included).
 /// A neighbour gives way only once the pointer passes its centre.
 pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
@@ -164,6 +247,16 @@ mod tests {
         assert_eq!(fit_apps(3, 40.0, 10.0, 0.0), 0);
     }
     #[test]
+    fn expanded_app_buttons_shrink_before_collapsing_and_overflowing() {
+        let open = [false, true, true];
+        assert_eq!(fit_app_buttons(&open, 42.0, 70.0, 54.0, 52.0, 300.0), AppsFit { count: 3, wide: 70.0, overflow: false });
+        assert_eq!(fit_app_buttons(&open, 42.0, 70.0, 54.0, 52.0, 216.0), AppsFit { count: 3, wide: 61.0, overflow: false });
+        assert_eq!(fit_app_buttons(&open, 42.0, 70.0, 54.0, 52.0, 185.0), AppsFit { count: 3, wide: 42.0, overflow: false });
+        assert_eq!(fit_app_buttons(&open, 42.0, 70.0, 54.0, 52.0, 150.0), AppsFit { count: 1, wide: 42.0, overflow: true });
+        // Icons-only mode (wide_max <= slot) behaves identically to fit_apps.
+        assert_eq!(fit_app_buttons(&open, 42.0, 42.0, 42.0, 52.0, 300.0), AppsFit { count: 3, wide: 42.0, overflow: false });
+    }
+    #[test]
     fn neighbours_wait_for_the_pointer() {
         let c = [20.0, 60.0, 100.0, 140.0];
         assert_eq!(drop_index(&c, 1, 95.0), 1);
@@ -183,5 +276,25 @@ mod tests {
         assert_eq!(b, (400, 420, 1120, 660));
         assert!(b.2 < 1920 && b.3 < 1080);
         assert_eq!(input_bounds(&[(-40, 1030, 2000, 1120, 18)], 1920, 1080), (0, 1030, 1920, 50));
+    }
+    #[test]
+    fn tray_partition_splits_bar_and_overflow_cleanly() {
+        let s = |k: &str| k.to_string();
+        let avail = [("a", 0), ("b", 1), ("c", 2), ("d", 3)];
+        assert_eq!(partition_tray(&[], &[], false, 6), TrayPartition { bar: vec![], overflow: vec![], chevron: false });
+        // Default Windows 11 mode: nothing pinned -> chevron only, all in overflow.
+        assert_eq!(partition_tray(&avail, &[], false, 6), TrayPartition { bar: vec![], overflow: vec![0, 1, 2, 3], chevron: true });
+        // Mixed pinned + unpinned respects pin order.
+        assert_eq!(partition_tray(&avail, &[s("c"), s("a")], false, 6), TrayPartition { bar: vec![2, 0], overflow: vec![1, 3], chevron: true });
+        // All pinned -> no chevron needed.
+        assert_eq!(partition_tray(&avail, &[s("d"), s("b"), s("a"), s("c")], false, 6), TrayPartition { bar: vec![3, 1, 0, 2], overflow: vec![], chevron: false });
+        // Tight bar budget spills excess pins to the front of overflow while keeping room for chevron.
+        assert_eq!(partition_tray(&avail, &[s("c"), s("a"), s("d")], false, 2), TrayPartition { bar: vec![2], overflow: vec![0, 3, 1], chevron: true });
+        // Show-all fits without chevron when within budget, or spills cleanly when capped.
+        assert_eq!(partition_tray(&avail, &[s("c")], true, 4), TrayPartition { bar: vec![2, 0, 1, 3], overflow: vec![], chevron: false });
+        assert_eq!(partition_tray(&avail, &[s("c")], true, 3), TrayPartition { bar: vec![2, 0], overflow: vec![1, 3], chevron: true });
+        // Duplicate pin keys never duplicate or lose icons.
+        let dup = [("x", 0), ("x", 1), ("y", 2)];
+        assert_eq!(partition_tray(&dup, &[s("x")], false, 6), TrayPartition { bar: vec![0, 1], overflow: vec![2], chevron: true });
     }
 }

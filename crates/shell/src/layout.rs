@@ -3,8 +3,8 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
-use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
+use smooth_core::config::{AppButtons, Edge, Island};
+use smooth_core::layout::{fit_app_buttons, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -28,14 +28,31 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // The apps take what the others leave.
-    let n = st.tasks_on(ctx.monitor).len();
+    let mode = st.cfg.bar.app_buttons;
     let slot = bar::slot(st);
     let pad = 10.0 * bar::scale(st);
+    let (wide_min, wide_max) = if mode == AppButtons::Icons { (slot, slot) } else { bar::wide_bounds(st) };
+    let grouped_entries = bar::app_entries(st, ctx.monitor, true);
+    let grouped_open: Vec<bool> = grouped_entries.iter().map(bar::AppEntry::open).collect();
+    let split_entries = (mode == AppButtons::Split).then(|| bar::app_entries(st, ctx.monitor, false));
+    let split_open: Option<Vec<bool>> = split_entries.as_ref().map(|e| e.iter().map(bar::AppEntry::open).collect());
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         let (least, room) = (pad + slot, ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, slot, least, room);
-        if ctx.apps >= n.min(4) && room >= least {
+        if let Some(open) = &split_open {
+            let fit = fit_app_buttons(open, slot, wide_max, wide_min, least, room);
+            if !fit.overflow && fit.wide >= wide_min {
+                ctx.apps = fit.count;
+                ctx.app_wide = fit.wide;
+                ctx.app_grouped = false;
+                break;
+            }
+        }
+        let fit = fit_app_buttons(&grouped_open, slot, wide_max, wide_min, least, room);
+        ctx.apps = fit.count;
+        ctx.app_wide = fit.wide;
+        ctx.app_grouped = mode == AppButtons::Split;
+        if ctx.apps >= grouped_open.len().min(4) && room >= least {
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
@@ -133,7 +150,7 @@ mod tests {
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { flat: false, apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { w, h, ..Default::default() }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -181,6 +198,28 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
+    #[test]
+    fn tray_chevron_and_show_all_layout() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        // Unpinned icons still show Island::Tray with the overflow chevron button.
+        let make = |k: &str| {
+            let mut icon = smooth_platform::tray::Icon::default();
+            icon.pin_key = k.into();
+            icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+            icon
+        };
+        st.tray = vec![make("app:a:1"), make("app:b:1"), make("app:c:1")];
+        let chevron_only = islands(&st, &sh, &mut ctx, None);
+        let tray_rect = chevron_only.iter().find(|(i, _)| *i == Island::Tray).map(|(_, r)| *r);
+        assert!(tray_rect.is_some_and(|r| r.w > 24.0 && r.w < 50.0));
+        // Enabling show_all puts all 3 icons on the bar and hides the chevron.
+        st.cfg.bar.set_tray_show_all(true);
+        let all_shown = islands(&st, &sh, &mut ctx, None);
+        let all_rect = all_shown.iter().find(|(i, _)| *i == Island::Tray).map(|(_, r)| *r).unwrap();
+        assert!(all_rect.w > tray_rect.unwrap().w + 50.0);
     }
 
     #[test]
@@ -359,5 +398,33 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn open_app_buttons_expand_shrink_and_split_cleanly() {
+        use smooth_core::tasks::Task;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.tasks =
+            vec![Task { id: "pin".into(), windows: vec![], pinned: true }, Task { id: "one".into(), windows: vec![10], pinned: true }, Task { id: "two".into(), windows: vec![20, 21], pinned: false }];
+        st.window_order = vec![10, 20, 21];
+
+        st.cfg.bar.app_buttons = AppButtons::Icons;
+        let icons_w = islands(&st, &sh, &mut ctx, None).into_iter().find(|(i, _)| *i == Island::Apps).unwrap().1.w;
+
+        st.cfg.bar.app_buttons = AppButtons::Grouped;
+        let grouped_w = islands(&st, &sh, &mut ctx, None).into_iter().find(|(i, _)| *i == Island::Apps).unwrap().1.w;
+        assert!(grouped_w > icons_w, "grouped open apps should widen ({grouped_w} <= {icons_w})");
+        assert!(ctx.app_wide > bar::slot(&st));
+
+        st.cfg.bar.app_buttons = AppButtons::Split;
+        let split_w = islands(&st, &sh, &mut ctx, None).into_iter().find(|(i, _)| *i == Island::Apps).unwrap().1.w;
+        assert!(split_w > grouped_w, "split multi-window app should widen further ({split_w} <= {grouped_w})");
+        assert!(!ctx.app_grouped);
+
+        // Tight screen falls back from Split to Grouped/compact before dropping widgets.
+        let mut narrow = Ctx { w: 1050.0, h: 1080.0, ..Default::default() };
+        let row = islands(&st, &sh, &mut narrow, None);
+        assert!(narrow.app_grouped || narrow.app_wide < bar::wide_bounds(&st).1);
+        assert!(row.iter().any(|(i, _)| *i == Island::Apps));
     }
 }

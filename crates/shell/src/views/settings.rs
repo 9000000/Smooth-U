@@ -114,7 +114,7 @@ impl List<'_, '_, '_> {
         for (island, x) in positions {
             let glyph = match island {
                 Island::Status => g::CLOCK,
-                Island::Tray => g::APPS,
+                Island::Tray => g::UP,
                 Island::Pill => g::HOME,
                 Island::Apps => g::APPS,
                 Island::Cpu => g::CPU,
@@ -265,14 +265,17 @@ impl List<'_, '_, '_> {
             self.ui.slider(rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0), place, None, title, to);
         }
     }
-    fn px_slider(&mut self, title: &str, value: f32, min: f32, max: f32, to: Slide) {
+    fn value_slider(&mut self, title: &str, value: f32, min: f32, max: f32, readout: &str, to: Slide) {
         if let Some(q) = self.row(title, "", 250.0) {
             let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
             let range = (max - min).max(1.0);
             self.ui.slider(slider, ((value - min) / range).clamp(0.0, 1.0), None, title, to);
             let color = self.ui.c.text;
-            self.ui.right(&format!("{} px", value.round() as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            self.ui.right(readout, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
         }
+    }
+    fn px_slider(&mut self, title: &str, value: f32, min: f32, max: f32, to: Slide) {
+        self.value_slider(title, value, min, max, &format!("{} px", value.round() as u32), to);
     }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
@@ -422,6 +425,14 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.px_slider(tr("Bar size"), cfg.bar.height, Bar::HEIGHT_MIN, Bar::HEIGHT_MAX, Slide::BarHeight(cfg.bar.height, cfg.bar.icon_size));
+            l.value_slider(
+                tr("Font size"),
+                f32::from(cfg.bar.font_scale),
+                f32::from(Bar::FONT_SCALE_MIN),
+                f32::from(Bar::FONT_SCALE_MAX),
+                &smooth_core::i18n::percent(cfg.bar.font_scale),
+                Slide::BarFontScale,
+            );
             l.px_slider(tr("Distance from edge"), f32::from(cfg.bar.edge_inset), 0.0, f32::from(Bar::EDGE_INSET_MAX), Slide::BarInset);
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
@@ -470,7 +481,25 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.section(tr("Islands"));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            let tray_on = cfg.bar.order.contains(&Island::Tray);
+            l.switch(
+                island_name(Island::Tray),
+                "",
+                tray_on,
+                Act::Set(Rc::new(move |c| {
+                    if tray_on {
+                        c.bar.order.retain(|x| *x != Island::Tray);
+                    } else {
+                        c.bar.ensure_tray_island();
+                    }
+                })),
+            );
+            if tray_on {
+                l.toggle(tr("Show all tray icons"), tr("Keep every tray icon on the bar instead of under the arrow"), cfg.bar.tray_show_all, |c| c.bar.set_tray_show_all(!c.bar.tray_show_all));
+            }
+            if !tray_on || !cfg.bar.tray_show_all {
+                l.button(tr("Show on the bar"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            }
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
@@ -479,6 +508,11 @@ fn rows(l: &mut List, p: Page) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));
+            l.pick(
+                tr("Open app buttons"),
+                tr("Expand running apps on the bar"),
+                picks!(cfg.bar.app_buttons, bar.app_buttons; tr("Icons") => AppButtons::Icons, tr("Grouped") => AppButtons::Grouped, tr("Per window") => AppButtons::Split),
+            );
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             let (icon_min, icon_max) = cfg.bar.icon_size_bounds();
             l.px_slider(tr("App icon size"), cfg.bar.icon_size, icon_min, icon_max, Slide::IconSize);

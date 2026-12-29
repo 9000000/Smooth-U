@@ -205,10 +205,14 @@ pub struct Ui<'a, 'p> {
 }
 
 /// What depends on the screen the view is on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Ctx {
     /// How many app buttons fit in the bar.
     pub apps: usize,
+    /// Width of expanded open app buttons; `<= slot` means compact icons.
+    pub app_wide: f32,
+    /// True when Split mode collapsed to grouped-per-app due to space constraints.
+    pub app_grouped: bool,
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
