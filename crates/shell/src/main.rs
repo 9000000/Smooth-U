@@ -55,6 +55,10 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if first == "--glass-worker" {
+        let _ = jobs::glass_worker();
+        return;
+    }
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--logon" => run(first == "--logon"),

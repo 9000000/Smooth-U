@@ -264,7 +264,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { source: None, note: n.clone(), until: soon, to: To::Sender }),
+                    "toast" => st.toast = st.notes.first().map(|n| Toast { source: None, note: n.clone(), until: Some(soon), to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
@@ -429,7 +429,7 @@ fn new_version(newer: bool) -> Update {
         item("Notifications show the picture of whoever wrote."),
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+    let release = Release { mirrored: false, version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
@@ -544,7 +544,9 @@ fn charge_and_motion_controls_render_in_all_materials() -> Result<()> {
             let mut ui = Ui::new(p, &st, &st.pal, ctx);
             views::body(&mut ui, &What::Settings(Page::Look));
             assert!(ui.out.spots.iter().any(|s| s.label == tr("Fluid")));
-            assert_eq!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::Knob(Knob::Blur)))), *material == Glass::Liquid);
+            for k in Knob::ALL {
+                assert_eq!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::Knob(v)) if v==k)), *material == Glass::Liquid);
+            }
         })?;
     }
     st.charges.clear();

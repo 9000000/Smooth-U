@@ -40,6 +40,7 @@ pub enum Note {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     pub version: Version,
+    pub mirrored: bool,
     pub notes: Vec<Note>,
     /// Where the program can be fetched, and the same for somebody who has signed in.
     pub url: String,
@@ -60,6 +61,7 @@ pub fn read(json: &str) -> Option<Release> {
     let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
     let digest = text(file, "digest").to_lowercase();
     let r = Release {
+        mirrored: false,
         version: Version::parse(&text(&v, "tag_name"))?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
@@ -76,7 +78,7 @@ pub fn read(json: &str) -> Option<Release> {
 }
 
 /// The Markdown of a release as plain lines.
-fn notes(md: &str) -> Vec<Note> {
+pub fn notes(md: &str) -> Vec<Note> {
     let mut v: Vec<Note> = vec![];
     // Whether the next line still belongs to the last one.
     let mut on = false;

@@ -50,9 +50,6 @@ impl Live {
             Ok(Live { visual: visual?, id })
         }
     }
-    pub(crate) fn resize(&self, w: i32, h: i32) -> Result<()> {
-        unsafe { DwmUpdateThumbnailProperties(self.id, &whole(w, h)) }
-    }
 }
 impl Drop for Live {
     fn drop(&mut self) {

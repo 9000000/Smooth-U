@@ -1,7 +1,7 @@
 //! A small vocabulary for drawing interface: rounded boxes, text, icons, rings, charts.
 //! All coordinates are device-independent pixels.
 use crate::gfx::Gfx;
-use crate::glass::LIGHT;
+const LIGHT: [(f32, f32); 5] = [(0.0, 1.0), (0.24, 0.42), (0.5, 0.20), (0.76, 0.34), (1.0, 0.80)];
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::{OnceCell, RefCell};

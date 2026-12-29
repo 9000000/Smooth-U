@@ -301,12 +301,12 @@ pub struct MessageSource {
     pub uid: Option<u32>,
 }
 
-/// Something the pill says for a few seconds.
+/// A pill notification, optionally without a deadline.
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub note: os::notify::Note,
     pub source: Option<MessageSource>,
-    pub until: Instant,
+    pub until: Option<Instant>,
     /// Where a click leads.
     pub to: To,
 }
@@ -389,7 +389,6 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
-    pub other: Option<Palette>,
     pub charges: Vec<smooth_core::charge::Charge>,
     pub program: Option<String>,
     pub wheel_taken: bool,
@@ -436,6 +435,7 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    pub pending_toasts: VecDeque<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -490,7 +490,6 @@ impl State {
             pin_drag: None,
             input: Default::default(),
             preview: Default::default(),
-            other: None,
             charges: vec![],
             program: None,
             wheel_taken: false,
@@ -533,6 +532,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            pending_toasts: VecDeque::new(),
             code: None,
             shot: None,
             volume_until: None,
@@ -666,13 +666,37 @@ impl State {
             own
         }
     }
+    pub fn push_toast(&mut self, note: os::notify::Note, source: Option<MessageSource>) -> &mut Toast {
+        let seconds = self.cfg.alerts.seconds;
+        let until = (seconds != 0).then(|| Instant::now() + Duration::from_secs(seconds.into()));
+        let next = Toast { note, source, until, to: To::Sender };
+        if until.is_none() && self.toast.is_some() {
+            // Bound the backlog during notification storms, never evict the visible item.
+            if self.pending_toasts.len() >= 64 {
+                self.pending_toasts.pop_front();
+            }
+            self.pending_toasts.push_back(next);
+            self.pending_toasts.back_mut().unwrap()
+        } else {
+            self.toast.insert(next)
+        }
+    }
+    pub fn finish_toast(&mut self, id: u32) {
+        // Local messages share id zero. Only the front one was acted on.
+        if id != 0 {
+            self.pending_toasts.retain(|t| t.note.id != id);
+        }
+        if self.toast.as_ref().is_some_and(|t| t.note.id == id) {
+            self.toast = self.pending_toasts.pop_front();
+        }
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().filter(|t| t.until.is_none_or(|d| d > now));
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if shot.is_some() && shot > toast {
+        } else if shot.is_some() && shot > toast.and_then(|t| t.until) {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {
@@ -739,6 +763,24 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn persistent_toasts_wait_for_action() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: false, transparency: false, animations: false, h24: true, language: "en", accent: None });
+        st.cfg.alerts.seconds = 0;
+        let note = |id, title: &str| os::notify::Note { id, app: String::new(), aumid: String::new(), title: title.into(), body: String::new(), at: 0, face: None, link: None };
+        assert!(st.push_toast(note(0, "first"), None).until.is_none());
+        st.push_toast(note(12, "native"), None);
+        st.push_toast(note(0, "second"), None).to = To::Update;
+        st.finish_toast(12);
+        assert!(matches!(st.pill(), Pill::Toast));
+        assert_eq!(st.toast.as_ref().unwrap().note.title, "first");
+        st.finish_toast(0);
+        assert_eq!(st.toast.as_ref().unwrap().to, To::Update);
+        st.finish_toast(0);
+        assert!(st.toast.is_none());
+        st.cfg.alerts.seconds = 6;
+        assert!(st.push_toast(note(1, "timed"), None).until.is_some());
+    }
     #[test]
     fn glass_falls_back_per_screen_without_disabling_hover() {
         use smooth_core::config::Glass;

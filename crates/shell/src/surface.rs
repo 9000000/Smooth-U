@@ -9,7 +9,7 @@ use smooth_compose::parts::{glide, soft_edges, Blob, Caret, Frame, Glow, Lens, M
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Orb, Pane, Preview, Shape};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{HashMap, HashSet};
@@ -34,17 +34,10 @@ pub struct Cx<'a> {
     pub win: isize,
 }
 
-impl Cx<'_> {
-    fn other(self) -> Self {
-        Cx { pal: self.st.other.as_ref().unwrap_or(self.pal), ..self }
-    }
-}
-
 const TILE: f32 = 480.0;
 const PICTURE_RADIUS: f32 = 9.0;
 /// How much an icon grows right under the pointer.
 const GROWTH: f32 = 1.4;
-const ABOVE: f32 = 40.0;
 
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
@@ -962,7 +955,6 @@ pub struct Surface {
     pub swapped: bool,
     pub glass: Glass,
     pub page: Page,
-    twin: Option<Page>,
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
@@ -1022,13 +1014,9 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
-        if matches!(what, What::Island(Island::Apps) | What::Start) {
-            glass.reach((ABOVE * cx.scale).round());
-        }
         glass.style(style, cx.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let twin = cx.st.other.map(|_| Page::new(cx, &glass.other)).transpose()?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass.own)?, twin, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass.own)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.step(cx, &Step::Paint)?;
         Ok(s)
@@ -1052,18 +1040,12 @@ impl Surface {
     }
     fn step(&mut self, cx: &Cx, how: &Step) -> Result<()> {
         step(cx, &self.glass, &mut self.page, &mut self.old, how, &self.what, self.rect)?;
-        match &mut self.twin {
-            Some(t) => step(&cx.other(), &self.glass, t, &mut self.old, how, &self.what, self.rect),
-            None => Ok(()),
-        }
+        Ok(())
     }
     pub fn pages(&self) -> impl Iterator<Item = &Page> {
-        [Some(&self.page), self.twin.as_ref()].into_iter().flatten()
+        std::iter::once(&self.page)
     }
     pub fn each<R>(&mut self, cx: &Cx, mut f: impl FnMut(&Cx, &mut Page, &What) -> Result<R>) -> Result<R> {
-        if let Some(t) = &mut self.twin {
-            f(&cx.other(), t, &self.what)?;
-        }
         f(cx, &mut self.page, &self.what)
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
@@ -1112,20 +1094,14 @@ impl Surface {
             Ok::<_, Error>(next)
         };
         let page = again(cx, &self.glass.own, &self.page)?;
-        let twin = cx.st.other.map(|_| again(&cx.other(), &self.glass.other, self.twin.as_ref().unwrap_or(&self.page))).transpose()?;
-        let was = [Some(std::mem::replace(&mut self.page, page)), std::mem::replace(&mut self.twin, twin)];
-        for was in was.into_iter().flatten() {
-            if style.fade.is_zero() {
-                was.remove();
-                continue;
-            }
-            was.skies.iter().for_each(|s| was.drop_part(&s.2.visual));
-            was.leave(style.fade)?;
-            self.old.push((was, Instant::now() + style.fade));
-        }
+        let was = std::mem::replace(&mut self.page, page);
         if style.fade.is_zero() {
+            was.remove();
             return Ok(());
         }
+        was.skies.iter().for_each(|s| was.drop_part(&s.2.visual));
+        was.leave(style.fade)?;
+        self.old.push((was, Instant::now() + style.fade));
         self.pages().try_for_each(|p| fade(&p.root, Some(0.0), 1.0, style.fade, Duration::ZERO))
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
@@ -1140,7 +1116,7 @@ impl Surface {
             now < *t
         });
         let glass = self.glass.tick(now).ok().flatten();
-        let pages = [Some(&mut self.page), self.twin.as_mut()].into_iter().flatten().filter_map(|p| p.tick(now)).min();
+        let pages = self.page.tick(now);
         self.old.iter().map(|o| o.1).chain(glass).chain(pages).min()
     }
 }

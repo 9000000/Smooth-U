@@ -50,25 +50,6 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Wallpaper, Solid, Liquid });
-choice!(GlassResolution { Auto, Balanced, Original, Fast, Economy });
-impl GlassResolution {
-    pub fn divisor(self, screen: (i32, i32), battery: bool, saver: bool) -> u32 {
-        match self {
-            Self::Auto if saver => 6,
-            Self::Auto => {
-                // Bound the shared live texture to about a quarter megapixel
-                // on AC and half that on battery. Never downscale text.
-                let budget = if battery { 125_000 } else { 250_000 };
-                let pixels = i64::from(screen.0) * i64::from(screen.1);
-                (3u32..=6).find(|d| pixels <= budget * i64::from(d * d)).unwrap_or(6)
-            }
-            Self::Original => 3,
-            Self::Balanced => 4,
-            Self::Fast => 5,
-            Self::Economy => 6,
-        }
-    }
-}
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm, Fluid });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -196,12 +177,24 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    pub glass_resolution: GlassResolution,
     /// 0 (nothing) – 0.95 (nearly solid).
     pub tint: f32,
-    pub blur: f32,
-    pub bend: f32,
-    pub fringe: f32,
+    /// Liquid Glass refraction strength (0 – 100).
+    pub glass_refraction: f32,
+    /// Liquid Glass bevel/lens depth in logical pixels (4 – 60).
+    pub glass_depth: f32,
+    /// Liquid Glass chromatic dispersion / RGB split (0 – 100).
+    pub glass_dispersion: f32,
+    /// Liquid Glass frost/diffusion blur radius (0 – 24).
+    pub glass_frost: f32,
+    /// Liquid Glass light direction in degrees (-180 – 180).
+    pub glass_light_angle: f32,
+    /// Liquid Glass specular highlight intensity (0 – 100).
+    pub glass_light_intensity: f32,
+    /// Liquid Glass inner bevel sheen spread (0 – 100).
+    pub glass_splay: f32,
+    /// Liquid Glass border hairline opacity (0 – 100; zero removes it).
+    pub glass_border: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -303,6 +296,7 @@ pub struct Alerts {
     pub low_charge: bool,
     pub in_pill: bool,
     pub codes: bool,
+    /// Zero keeps a notification in the pill until explicitly handled.
     pub seconds: u32,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
@@ -399,11 +393,15 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
-            glass_resolution: GlassResolution::default(),
             tint: 0.62,
-            blur: 1.,
-            bend: 1.,
-            fringe: 1.,
+            glass_refraction: 70.0,
+            glass_depth: 23.0,
+            glass_dispersion: 24.0,
+            glass_frost: 0.0,
+            glass_light_angle: -180.0,
+            glass_light_intensity: 0.0,
+            glass_splay: 40.0,
+            glass_border: 9.0,
             accent: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
@@ -662,7 +660,9 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
-        self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        if self.alerts.seconds != 0 {
+            self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        }
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -690,15 +690,7 @@ mod tests {
         }
     }
     #[test]
-    fn glass_quality_respects_manual_and_power_choices() {
-        use GlassResolution::*;
-        assert_eq!(Auto.divisor((1920, 1080), false, false), 3);
-        assert_eq!(Auto.divisor((2560, 1440), false, false), 4);
-        assert_eq!(Auto.divisor((2560, 1440), true, false), 6);
-        assert_eq!(Auto.divisor((1920, 1080), false, true), 6);
-        for (mode, d) in [(Original, 3), (Balanced, 4), (Fast, 5), (Economy, 6)] {
-            assert_eq!(mode.divisor((3840, 2160), true, true), d);
-        }
+    fn liquid_keeps_tint() {
         for tint in [0., 0.1, 0.3, 0.95] {
             let c = Config::parse(&format!("[look]\nglass = \"liquid\"\ntint = {tint:.2}\n"));
             assert_eq!(c.look.tint, tint);
@@ -856,7 +848,8 @@ mod tests {
     }
     #[test]
     fn values_are_clamped() {
-        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
+        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 1\n");
+        assert_eq!(Config::parse("[alerts]\nseconds = 0\n").alerts.seconds, 0);
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
