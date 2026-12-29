@@ -28,7 +28,7 @@ Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https:/
 
 开启「在胶囊中显示」后，Smooth U 会尝试隐藏重复的 Windows 通知横幅，保留通知中心记录。QQ、微信、钉钉等应用只在托盘闪烁时也能触发提醒。点击 QQ 提醒会优先唤起已登录的客户端，避免重复打开登录窗口。
 
-[下载 0.7.0](https://github.com/Walifun/Smooth-U/releases/tag/v0.7.0) · [查看使用说明](docs/zh-CN.md#063-使用说明) · [下载 0.6.3](https://github.com/Walifun/Smooth-U/releases/tag/v0.6.3)
+[查看使用说明](docs/zh-CN.md#063-使用说明) · [下载 0.6.3](https://github.com/Walifun/Smooth-U/releases/tag/v0.6.3)
 
 ## 0.6.2 更新
 
