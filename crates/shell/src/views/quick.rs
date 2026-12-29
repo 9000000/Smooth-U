@@ -213,7 +213,13 @@ fn drives(st: &State) -> &[Drive] {
     &st.drives[..n]
 }
 fn drives_height(st: &State) -> f32 {
-    drives(st).len() as f32 * 54.0
+    if drives(st).is_empty() {
+        0.
+    } else if st.drives_open {
+        38. + drives(st).len() as f32 * 54.
+    } else {
+        38.
+    }
 }
 /// The icons in the background, and the last row.
 fn foot_height(st: &State) -> f32 {
@@ -310,9 +316,10 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
     ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
     a.cut_left(10.0);
     if let Some(m) = more {
-        let b = a.cut_right(22.0);
+        a.cut_right(28.);
+        let b = rect(r.right() - 39., r.y, 39., r.h);
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &pair(title, tr("more")), 17.0, m);
+        ui.spot(b, &pair(title, tr("more")), 17.0, m);
     }
     ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
@@ -501,9 +508,19 @@ fn main(ui: &mut Ui, mut a: Rect) {
     } else {
         small_tiles(ui, area);
     }
-    for d in drives(st) {
-        drive(ui, a.cut_top(46.0), d);
-        a.cut_top(8.0);
+    if !drives(st).is_empty() {
+        let mut head = a.cut_top(38.).inset(0., 3.);
+        let title = format!("{} · {}", tr("Sticks and disks to eject"), drives(st).len());
+        let spot = ui.spot(head, &title, 12., Act::Drives);
+        spot.role = Role::Toggle(st.drives_open);
+        ui.p.icon(if st.drives_open { g::UP } else { g::DOWN }, head.cut_right(38.), 11., c.dim);
+        ui.text(&title, head.inset(6., 0.), 12.5, 600, c.dim);
+    }
+    if st.drives_open {
+        for d in drives(st) {
+            drive(ui, a.cut_top(46.0), d);
+            a.cut_top(8.0);
+        }
     }
     let icons = tray(st);
     if !icons.is_empty() {
@@ -522,21 +539,21 @@ fn main(ui: &mut Ui, mut a: Rect) {
     if let Some(b) = &st.battery {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
         foot.cut_left(6.0);
-        let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
+        let left = b.minutes.filter(|_| super::charge::lowest(st).is_empty()).map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         let text = smooth_core::i18n::percent(b.percent) + &left;
         let w = ui.p.measure(&text, 12.5, 400) + 2.0;
         ui.text(&text, foot.cut_left(w), 12.5, 400, c.dim);
         foot.cut_left(14.0);
     }
-    if let Some(m) = st.in_use.microphone.first() {
+    if !super::charge::lowest(st).is_empty() {
+        super::charge::wireless(ui, foot);
+    } else if let Some(m) = st.in_use.microphone.first() {
         ui.p.icon(g::MIC, foot.cut_left(20.0), 14.0, c.warn);
         foot.cut_left(6.0);
         let name = st.app_name(m);
         let whole = tr("{} is listening").replace("{}", &name);
         // Next to the battery there is often only room for the name.
         ui.text(if ui.p.measure(&whole, 12.5, 400) <= foot.w { &whole } else { &name }, foot, 12.5, 400, c.dim);
-    } else {
-        super::charge::wireless(ui, foot);
     }
 }
 
@@ -896,17 +913,25 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         } else {
             ui.picture(&IconRef::App(s.exe.clone()), i);
         }
-        ui.spot(i, &format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") }), 9.0, Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
+        ui.spot(i, &name, 9., Act::MuteApp(s.exe.clone(), !s.muted)).role = Role::Toggle(s.muted);
         r.cut_left(12.0);
+        let button = r.cut_right(36.0).center(34.0, 34.0);
+        r.cut_right(12.0);
+        ui.p.fill(button, 17.0, if s.muted { c.bad.alpha(0.2) } else { c.track });
+        ui.p.icon(if s.muted { g::MUTE } else { super::bar::loud(s.volume) }, button, 15.0, if s.muted { c.bad } else { c.text });
+        let label = format!("{} {name}", if s.muted { tr("Unmute") } else { tr("Mute") });
+        let spot = ui.spot(button, &label, 17.0, Act::MuteApp(s.exe.clone(), !s.muted));
+        (spot.role, spot.tip) = (Role::Toggle(s.muted), Some(label));
         let mut top = r.cut_top(24.0);
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
         ui.text(&name, top, 12.5, 600, c.text);
         let line = r.cut_top(18.0);
-        let v = if s.muted { 0.0 } else { s.volume };
+        let v = s.volume;
+        let ink = if s.muted { c.faint } else { c.accent };
         let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
-        ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
-        ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
+        ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, ink);
+        ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, ink.mix(c.text, 0.35));
         let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
         s.role = Role::Slider;
         s.glow = None;
@@ -931,6 +956,18 @@ mod tests {
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);
         assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
+    }
+    #[test]
+    fn ejection_rows_wait_for_expansion() {
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.quick.drives = true;
+        assert_eq!(drives_height(&st), 0.);
+        st.drives.push(Drive { number: 2, disks: vec![] });
+        assert_eq!(drives_height(&st), 38.);
+        st.drives_open = true;
+        assert_eq!(drives_height(&st), 92.);
+        st.cfg.quick.drives = false;
+        assert_eq!(drives_height(&st), 0.);
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {

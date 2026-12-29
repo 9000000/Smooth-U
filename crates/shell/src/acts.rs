@@ -145,6 +145,13 @@ impl App {
             }
             Act::Close => self.close(true),
             // The menu has the keyboard at the moment.
+            Act::ToggleInputMode => {
+                let _ = self.to.language.send(smooth_platform::language::Cmd::Toggle(wins::foreground()));
+            }
+            Act::ChooseKeyboard(key) => {
+                self.leave_menu();
+                let _ = self.to.language.send(smooth_platform::language::Cmd::Choose(wins::foreground(), key));
+            }
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
 
             Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
@@ -621,6 +628,10 @@ impl App {
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
+            }
+            Act::Drives => {
+                self.st.drives_open ^= true;
+                self.dirty |= topic::VIEW;
             }
             Act::Mixer => {
                 self.st.mixer ^= true;

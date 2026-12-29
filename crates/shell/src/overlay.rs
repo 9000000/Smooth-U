@@ -104,6 +104,12 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         }
         w if in_the_middle(w) => layout::middle(ctx, s),
         w if centred(st, w) => views::start::middle(st, ctx, s),
+        What::Start if st.cfg.search.start_at == StartAt::Button && !st.cfg.bar.edge.upright() => {
+            // Keep the animation attached to Apps but centre the resting panel.
+            let mut r = layout::popover(st, ctx, p.from, s);
+            r.x = (ctx.w - r.w) * 0.5;
+            r
+        }
         What::StartFolder(_) => p.from.center(s.0, s.1),
         What::Note => p.from,
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
@@ -1782,6 +1788,23 @@ mod tests {
             }
             // It says everything again when that is closed.
             assert_eq!(arrange(&st, &sh, &mut ctx, None, None), free);
+        }
+    }
+    #[test]
+    fn horizontal_start_centres_even_when_apps_are_offset() {
+        let sh = Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 8, monitor: 0, w: 1920., h: 1080. };
+        st.cfg.search.start_at = StartAt::Button;
+        assert_eq!(views::bar::pill_height(&st, 0), views::bar::H);
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            for x in [100., 1600.] {
+                let r = place_of(&st, &sh, ctx, &Panel { what: What::Start, monitor: 0, from: rect(x, 0., 40., 40.) }, None);
+                assert_eq!(r.cx(), ctx.w / 2.);
+                assert!(if edge == Edge::Bottom { r.bottom() < ctx.h - views::bar::H } else { r.y > views::bar::H });
+            }
         }
     }
     #[test]

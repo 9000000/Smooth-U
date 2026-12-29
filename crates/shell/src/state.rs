@@ -392,12 +392,15 @@ pub enum Act {
     Forget(String),
     Output(String),
     Mixer,
+    Drives,
     Mute,
     MuteApp(String, bool),
     /// Mute all microphones, or none.
     Quiet(bool),
     /// Type with this layout.
     Keyboard(isize),
+    ChooseKeyboard(os::language::Key),
+    ToggleInputMode,
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
@@ -707,6 +710,7 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
+    pub drives_open: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
@@ -725,6 +729,7 @@ pub struct State {
     pub ejecting: Vec<u32>,
     /// What the keyboard types; without any layouts while nobody wants to know.
     pub keyboard: os::keyboard::Now,
+    pub input: os::language::Status,
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
@@ -934,6 +939,7 @@ impl State {
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
+            drives_open: false,
             net: Default::default(),
             battery: None,
             saver: 0,
@@ -947,6 +953,7 @@ impl State {
             ejecting: vec![],
             in_use: Default::default(),
             keyboard: Default::default(),
+            input: Default::default(),
             keyboard_until: None,
             stats: Default::default(),
             cpu: Default::default(),

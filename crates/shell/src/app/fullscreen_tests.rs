@@ -328,6 +328,20 @@ fn interaction_regression() -> Result<()> {
     }
     let mut app = App::new(Run { logon: true, hands_off: true, screens: 1 })?;
 
+    // A player without its own thumbnail must keep a resolved local cover across progress ticks.
+    let mut track = crate::state::tests::track("cloudmusic.exe", true);
+    app.track(Some(track.clone()));
+    let key = app.art.clone().expect("artwork lookup independent of lyrics");
+    let art = std::sync::Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+    app.message(Msg::Artwork((key.clone(), art.clone())));
+    track.position += 1.;
+    app.track(Some(track.clone()));
+    assert!(std::sync::Arc::ptr_eq(&app.st.cover.as_ref().unwrap().0, &art));
+    track.title.push('2');
+    app.track(Some(track));
+    app.message(Msg::Artwork((key, art)));
+    assert!(app.st.cover.is_none());
+    app.track(None);
     let monitor = app.screens[0].m.id;
     let panel = |what| Some(Panel { what, monitor, from: rect(0., 0., 0., 0.) });
     use smooth_core::start::{Folder, Pin, StartPins};

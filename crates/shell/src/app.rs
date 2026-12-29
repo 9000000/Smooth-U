@@ -275,6 +275,8 @@ pub struct Services {
     /// The same for the numbers on the icons.
     pub badges: Option<Sender<notify::Cmd>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
+    pub language: Sender<os::language::Cmd>,
+    watching_input: bool,
     pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
@@ -519,6 +521,8 @@ impl App {
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
             keyboard: None,
+            language: os::language::start(link.post(Msg::Language)),
+            watching_input: false,
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
@@ -860,6 +864,11 @@ impl App {
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         self.ask_charge(bar);
+        let watch = bar && self.to.keyboard.is_some() || self.visible && !self.game && self.st.cfg.compact.language && self.screens.iter().any(|s| s.side == Side::Compact);
+        if watch != self.to.watching_input {
+            self.to.watching_input = watch;
+            let _ = self.to.language.send(os::language::Cmd::Watch(watch));
+        }
         self.media_keys();
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
@@ -1651,14 +1660,6 @@ impl App {
 
     fn track(&mut self, t: Option<media::Track>) {
         let st = &mut self.st;
-        match t.as_ref().and_then(|t| t.cover.as_ref()) {
-            Some(p) if st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, p)) => {}
-            Some(p) => {
-                let tint = smooth_core::color::accent(&p.rgba());
-                st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
-            }
-            None => st.cover = None,
-        }
         // Whoever points at the pill sees the song, and it is not to jump under the pointer.
         if let Some(d) = st.song_news(t.as_ref()).filter(|_| st.keys.is_none()) {
             st.song_until = Some(Instant::now() + d);
@@ -1668,7 +1669,7 @@ impl App {
         }
         st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
         st.track = t;
-        self.dirty |= topic::MEDIA;
+        self.update_art();
         self.lyrics();
         if self.st.track.is_none() && self.panel() == Some(&What::Player) {
             self.close(false);
@@ -1727,7 +1728,6 @@ impl App {
                     }
                 }
                 self.lyrics();
-                self.update_art();
             }
             Msg::Artwork((key, p)) => {
                 if self.art.as_ref() == Some(&key) {
@@ -1815,6 +1815,11 @@ impl App {
                 }
             }
             // It may still be on its way when nobody wants to know any more.
+            Msg::Language(os::language::Event::Changed(status)) => {
+                st.input = status;
+                self.dirty |= topic::KEYBOARD;
+            }
+            Msg::Language(os::language::Event::Failed) => self.say(tr("Input language"), tr("Could not switch here. Try Win + Space.")),
             Msg::Keyboard(now) if self.to.keyboard.is_some() => self.typed_with(now),
             Msg::Keyboard(_) => {}
             Msg::Desks(d) => {
@@ -3113,6 +3118,7 @@ impl App {
         self.watch(Some(w));
         let _ = self.to.media.send(media::Cmd::Expanded(matches!(w, What::Home | What::Player)));
         self.st.mixer = false;
+        self.st.drives_open = false;
         if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
             jobs::reads(&self.link);
         }
@@ -3276,6 +3282,9 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        if self.shown.menu.as_ref().is_some_and(|p| p.what == What::Menu(Menu::Keyboard)) {
+            let _ = self.to.language.send(os::language::Cmd::Menu(None));
+        }
         if self.shown.menu.take().is_some() {
             self.show_focus(None);
             self.dirty |= topic::VIEW;
@@ -3313,6 +3322,11 @@ impl App {
             What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
+        }
+        if what == What::Menu(Menu::Keyboard) {
+            let front = wins::foreground();
+            let target = if self.screens.iter().any(|s| s.input == front) { self.before } else { front };
+            let _ = self.to.language.send(os::language::Cmd::Menu(Some(target)));
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;

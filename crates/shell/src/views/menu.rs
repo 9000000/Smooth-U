@@ -262,7 +262,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Keyboard => {
             let now = &st.keyboard;
-            let mut v: Vec<_> = now.layouts.iter().map(|l| i(if l.id == now.id { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.id))).collect();
+            let mut v: Vec<_> = if st.input.choices.is_empty() {
+                now.layouts.iter().map(|l| i(if l.id == now.id { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.id))).collect()
+            } else {
+                st.input.choices.iter().map(|k| i(if k.key == st.input.active.key { g::CHECK } else { g::KEYBOARD }, &k.label, Act::ChooseKeyboard(k.key))).collect()
+            };
             v.extend([None, i(g::SETTINGS, tr("Language settings"), Act::Url("ms-settings:regionlanguage".into()))]);
             v
         }

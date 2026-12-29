@@ -399,9 +399,9 @@ pub fn body(ui: &mut Ui) {
     if listed(st).is_empty() {
         return;
     }
-    let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
+    let top = a.cut_top(HEADING);
     let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
-    let az = top.cut_right(w).center(w, 24.0);
+    let az = rect(top.right() - 38.0 - w, top.cy() - 12.0, w, 24.0);
     if !header(ui, top, 2, tr("All apps")) {
         return;
     }

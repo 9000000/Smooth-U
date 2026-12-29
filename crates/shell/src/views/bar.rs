@@ -18,7 +18,7 @@ use smooth_platform::stats::{Disk, Gpu};
 use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
-pub const PILL_H: f32 = 46.0;
+pub const PILL_H: f32 = H;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps, and the picture for it among the chosen ones.
 pub const START: &str = "start:";
@@ -677,13 +677,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            if let Some(l) = st.keyboard.layout().filter(|_| !mini || small.language) {
-                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
-                    // As wide as the widest of them, so that the clock stays where it is.
-                    let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                    f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 400, c.dim);
-                });
-            }
             let rings = if st.cfg.status.devices && (!mini || small.status) { rings(&st.net.devices) } else { vec![] };
             if !rings.is_empty() {
                 let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
@@ -732,6 +725,34 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
                             _ => {}
                         }
                     }
+                });
+            }
+            if if mini { small.language } else { st.keyboard.layout().is_some() || st.cfg.status.keyboard == smooth_core::config::Shows::Always } {
+                let input = &st.input;
+                let detail = &input.active.label;
+                let options = || Act::Url("ms-settings:regionlanguage".into());
+                let mut width = if f.down && input.mode.is_none() { 32. } else { 56. };
+                if let Some(mode) = input.mode {
+                    width -= 28.0;
+                    f.add(28.0, |ui, r| {
+                        ui.center(mode, r, 14.0, 400, c.text);
+                        let s = ui.spot(r.inset(0.0, 4.0), tr("Input mode"), 12.0, Act::ToggleInputMode);
+                        s.detail = format!("{mode} · {detail}");
+                        s.alt = options();
+                        s.tip = Some(s.detail.clone());
+                    });
+                }
+                f.add(width, |ui, r| {
+                    let badge = if input.active.badge.is_empty() { st.keyboard.layout().map_or("", |l| l.short.as_str()) } else { input.active.badge.as_str() };
+                    if badge.is_empty() {
+                        ui.p.icon(g::KEYBOARD, r, 16.0, c.text);
+                    } else {
+                        ui.center(badge, r, if badge.len() == 3 && badge.is_ascii() { 12.0 } else { 14.0 }, 400, c.text);
+                    }
+                    let s = ui.spot(r.inset(0.0, 4.0), tr("Input language"), 12.0, Act::Open(What::Menu(Menu::Keyboard)));
+                    s.alt = options();
+                    s.detail = detail.clone();
+                    s.tip = Some(format!("{detail}  ·  Win + Space"));
                 });
             }
             // All of a date in numbers is too long for an upright bar.
@@ -1008,7 +1029,8 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 
 /// Where the icon of an app goes.
 fn place(r: Rect, icon: f32, edge: Edge) -> Rect {
-    let (x, y) = edge.inward(1.0);
+    // Reserve six pixels for the running indicator even at maximum icon size.
+    let (x, y) = edge.inward((6.0 - (H - icon) * 0.5).max(1.0));
     rect(r.cx() - icon / 2.0 + x, r.cy() - icon / 2.0 + y, icon, icon)
 }
 /// The place of a mark that begins there along the bar. Icons grow away from the edge of the screen, so it is on the side
