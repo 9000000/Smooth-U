@@ -22,7 +22,10 @@ impl Hover {
         let before = popup::windows(pid).into_iter().filter(|&w| beside_icon(place, w)).collect();
         let hover = Self { icon: icon.clone(), pid, place, pointer: (x, y), before, opened: false };
         *HOVERED.lock().unwrap() = Some(Anchor::new(icon, place));
-        notify(icon, WM_MOUSEMOVE, x, y).then_some(hover)
+        notify(icon, WM_MOUSEMOVE, x, y).then(|| {
+            notify(icon, WM_MOUSEHOVER, x, y);
+            hover
+        })
     }
 
     /// 图标闪烁及提示文字变化不打断悬停，窗口、回调和协议变化则需要重新开始。
@@ -82,6 +85,9 @@ fn near(icon: RECT, window: RECT) -> bool {
 impl Drop for Hover {
     fn drop(&mut self) {
         // 只为已打开的预览配对发送关闭通知，防止窗口句柄被其他进程复用。
+        if owner_pid(&self.icon) == self.pid {
+            notify(&self.icon, WM_MOUSELEAVE, self.pointer.0, self.pointer.1);
+        }
         if self.opened && owner_pid(&self.icon) == self.pid {
             notify(&self.icon, NIN_POPUPCLOSE, self.pointer.0, self.pointer.1);
         }

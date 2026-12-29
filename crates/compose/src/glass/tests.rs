@@ -108,7 +108,7 @@ fn every_kind_of_glass_can_be_made() {
         picture.paint(64.0, 36.0, 1.0, |_| {}).unwrap();
         let wall: CompositionBrush = picture.brush().cast().unwrap();
         for wall in [Some(&wall), None] {
-            let mut style = GlassStyle::new(&gfx, wall.cloned().map_or(Backdrop::Solid, Backdrop::Wallpaper), 1.5, 0.5).unwrap();
+            let mut style = GlassStyle::new(&gfx, wall.cloned().map_or(Backdrop::Solid, Backdrop::Wallpaper), 1.5, (0.5, 1.), (0., 1.)).unwrap();
             style.liquid = Some(Liquid { refraction: 70., depth: 23., dispersion: 24., frost: 0., light_angle: -180., light_intensity: 0., splay: 40., border: 9. });
             style.wall = Some(Bitmap::new(64, 36, vec![128; 64 * 36 * 4]));
             for all in [0.0, 1.0, 2.0] {
@@ -128,7 +128,7 @@ fn every_kind_of_glass_can_be_made() {
             assert!(after.turn().iter().all(|a| a.settled(Instant::now())));
         }
         for backdrop in [Backdrop::Live, Backdrop::Solid, Backdrop::Wallpaper(wall)] {
-            let style = GlassStyle::new(&gfx, backdrop, 1.5, 0.5).unwrap();
+            let style = GlassStyle::new(&gfx, backdrop, 1.5, (0.5, 1.), (0., 1.)).unwrap();
             let glass = Glass::new(&gfx, (1920.0, 1080.0)).unwrap();
             glass.over().unwrap();
             glass.style(&style, &p).unwrap();
@@ -148,7 +148,7 @@ fn every_kind_of_glass_can_be_made() {
 fn gpu_glass_live_patch() {
     let (_q, gfx) = stage();
     let wall = Bitmap::new(320, 180, vec![80; 320 * 180 * 4]);
-    let mut style = GlassStyle::new(&gfx, Backdrop::Solid, 1., 0.5).unwrap();
+    let mut style = GlassStyle::new(&gfx, Backdrop::Solid, 1., (0.5, 1.), (0., 1.)).unwrap();
     style.wall = Some(wall.clone());
     let p = Palette::liquid(true, smooth_shapes::color::rgb(0x0091ff), 0.4);
     let g = island(&gfx, SMALL);

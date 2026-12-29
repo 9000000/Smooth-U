@@ -20,16 +20,6 @@ pub(super) fn stretch([w, h]: [f32; 2], to: (f32, f32), unit: f32) -> f32 {
 }
 
 impl Glass {
-    pub(super) fn light(&self, col: Color, stops: &[(f32, f32)], slant: f32) -> Result<CompositionLinearGradientBrush> {
-        let c = &self.gfx.compositor;
-        let b = c.CreateLinearGradientBrush()?;
-        b.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        b.SetEndPoint(Vector2 { X: slant, Y: 1.0 })?;
-        for (at, k) in stops {
-            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, ui_color(col.alpha(col.a * k)))?)?;
-        }
-        Ok(b)
-    }
     pub(super) fn swell(&self, by: f32) -> Result<()> {
         if self.lens.borrow().is_none() {
             return Ok(());

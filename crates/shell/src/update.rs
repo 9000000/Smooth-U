@@ -60,6 +60,9 @@ pub fn sources() -> &'static str {
     }
 }
 pub fn unavailable() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        return tr("GitHub does not answer");
+    }
     match smooth_core::i18n::language_code() {
         "zh-cn" => "GitHub 和备用源均未返回有效更新信息",
         "zh-tw" => "GitHub 和備用來源均未傳回有效更新資訊",
@@ -123,7 +126,7 @@ fn signed_release(document: &str) -> Option<Release> {
 fn latest(mut get: impl FnMut(&str) -> Option<String>) -> Option<Release> {
     get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))
         .and_then(|s| release::read(&s))
-        .or_else(|| get(&format!("{MIRROR}/latest.json")).and_then(|s| signed_release(&s)))
+        .or_else(|| (!cfg!(target_arch = "aarch64")).then(|| get(&format!("{MIRROR}/latest.json"))).flatten().and_then(|s| signed_release(&s)))
         .filter(|r| r.version >= release::Version::own() || !r.mirrored)
 }
 pub fn look(link: &Link) {
@@ -161,6 +164,9 @@ fn download(r: &Release, mut fetch: impl FnMut(&str) -> Result<Vec<u8>, String>)
     let urls = if r.mirrored { [mirror.as_str(), r.url.as_str()] } else { [r.url.as_str(), mirror.as_str()] };
     let mut bad = false;
     for url in urls {
+        if cfg!(target_arch = "aarch64") && url.starts_with(MIRROR) {
+            continue;
+        }
         if let Ok(bytes) = fetch(url) {
             if bytes.len() as u64 == r.size && sha256(&bytes) == r.sum {
                 return Ok(bytes);
@@ -188,7 +194,11 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
         })
     });
     if result.is_err() && missing && !r.api.is_empty() {
-        if let Some(path) = r.api.strip_prefix("https://api.github.com/") {
+        if let Some(path) = r
+            .api
+            .strip_prefix("https://api.github.com/")
+            .filter(|path| path.strip_prefix(&format!("repos/{REPO}/releases/assets/")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        {
             if let Some(b) = gh(&["-H", "Accept: application/octet-stream", path]) {
                 if b.len() as u64 == r.size && sha256(&b) == r.sum {
                     return Ok(b);
@@ -296,6 +306,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 mod tests {
     use super::*;
     #[test]
+    #[cfg(not(target_arch = "aarch64"))]
     fn mirror_signature_and_failover() {
         let sample = include_str!("../../../scripts/mirror/v0.6.3.json");
         let mut r = signed_release(sample).expect("valid signed release");

@@ -330,19 +330,19 @@ fn interaction_regression() -> Result<()> {
 
     let monitor = app.screens[0].m.id;
     let panel = |what| Some(Panel { what, monitor, from: rect(0., 0., 0., 0.) });
-    app.st.cfg.bar.start_pins = Some(vec!["a".into(), "b".into()]);
-    app.st.cfg.bar.start_folders = vec![vec!["a".into(), "b".into()]];
+    use smooth_core::start::{Folder, Pin, StartPins};
+    app.st.cfg.bar.start_pins = Some(StartPins(vec![Pin::Folder(Folder { id: 1, name: "Folder".into(), apps: vec!["a".into(), "b".into()] })]));
     app.st.cfg.bar.lock_apps = true;
     app.st.cfg.bar.hide = Hide::Never;
     app.shown.panel = panel(What::Start);
     app.dirty = topic::ALL;
     app.settle();
-    app.act(Act::RenameFolder("a".into()), app.keyboard());
+    app.act(Act::EditFolder(1), app.keyboard());
     for c in "常用工具".chars() {
         app.typed(c);
     }
     app.submit(Field::FolderName);
-    assert_eq!(app.st.cfg.bar.folder_names["a"], "常用工具");
+    assert_eq!(app.st.cfg.bar.start_pins.as_ref().unwrap().folder(1).unwrap().name, "常用工具");
     let apps = app.screens[0].island(Island::Apps).unwrap();
     app.shown.panel = panel(What::Quick(Quick::Main));
     let icons = ["a", "b", "c"].map(|key| {
@@ -382,8 +382,20 @@ fn interaction_regression() -> Result<()> {
         assert!(app.tray_hover.is_none());
         app.shown.tip = None;
     }
-    app.grab =
-        crate::input::Grab::Press { win: h, slot, place: spots[0].0, label: String::new(), button: win::Button::Left, x: spots[0].1.cx(), y: spots[0].1.cy(), drag: spots[0].2.clone(), take: None };
+    app.grab = crate::input::Grab::Press {
+        win: h,
+        slot,
+        place: spots[0].0,
+        label: String::new(),
+        window: None,
+        shift: false,
+        pin: None,
+        button: win::Button::Left,
+        x: spots[0].1.cx(),
+        y: spots[0].1.cy(),
+        drag: spots[0].2.clone(),
+        take: None,
+    };
     app.input(Ev::Move(h, x, y));
     assert!(app.st.tray_drag.is_some());
     app.show_tip();
@@ -394,7 +406,7 @@ fn interaction_regression() -> Result<()> {
     app.open(What::Home, Some(monitor), None);
     let day = smooth_core::date::Date::new(2026, 2, 17);
     app.act(Act::Day(day), app.keyboard());
-    app.act(Act::Open(What::Clock), app.keyboard());
+    app.act(Act::Open(What::Calendar), app.keyboard());
     assert_eq!(app.st.day, day);
     app.act(Act::Open(What::Home), app.keyboard());
     assert_eq!(app.st.day, day);

@@ -1,5 +1,9 @@
 # Smooth U for Windows 11
 
+### 0.7.0
+
+This integration of [Smooth 0.7.0](https://github.com/fursonek/smooth/releases/tag/v0.7.0) adds vertical bars, three layout zones, virtual desktops, lyrics, a GPU monitor, searchable settings and settings import and export. Smooth U keeps its Liquid Glass renderer, desktop player controls, persistent notifications and compact status bar. Named Start folders migrate on load. Restore the previous settings file if you roll back the program.
+
 ### 0.6.4
 
 Smooth U skips invalid HID descriptors when refreshing battery levels. Liquid Glass now runs background capture in a separate process that exits when switching to another style. Select **Notifications → For how long → Stay** to keep ordinary notifications visible until opened or dismissed. Update checks can fall back to a signed mirror when GitHub is unavailable.
