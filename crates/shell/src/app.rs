@@ -99,6 +99,10 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    /// 留出从图标移入应用预览的时间。
+    TrayLeave,
+    /// 迟到的原生预览出现时收起文字提示。
+    TrayTip,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
 }
@@ -261,6 +265,7 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
+    pub tray_hover: Option<tray::Hover>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -382,6 +387,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
+            tray_hover: None,
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -695,6 +701,8 @@ impl App {
             Tick::Wheel => self.watch_wheel(),
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::TrayLeave => self.leave_tray_icon(),
+            Tick::TrayTip => self.check_tray_tip(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1483,6 +1491,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.stop_tray_hover();
         self.game_start = Default::default();
         self.cancel(Tick::NativeStart);
         self.release_start();
@@ -1551,6 +1560,7 @@ impl App {
             taskbar::finish(Duration::from_millis(300));
             tray::start(self.link.post(Msg::Tray));
         } else if on {
+            self.stop_tray_hover();
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
@@ -1944,6 +1954,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.stop_tray_hover();
         if what != What::Start {
             self.release_start();
         }
@@ -2141,6 +2152,7 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.stop_tray_hover();
         if what == What::Menu(Menu::Keyboard) {
             self.input_target = Some(wins::foreground());
             let _ = self.to.language.send(os::language::Cmd::Menu(self.input_target));
@@ -2308,6 +2320,13 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
+                // 删除图标或更换回调时立即结束旧预览。单纯闪烁不应重置悬停计时。
+                if self.tray_hover.as_ref().is_some_and(|h| !v.iter().any(|i| i.available() && h.is_for(i))) {
+                    if !self.waiting(Tick::TrayLeave) {
+                        self.hover = None;
+                    }
+                    self.stop_tray_hover();
+                }
                 self.tray_messages(&v);
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
@@ -2608,6 +2627,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.stop_tray_hover();
         self.screen_time();
         self.save();
         wins::restore_banner();

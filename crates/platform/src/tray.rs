@@ -22,11 +22,15 @@ pub struct Icon {
     guid: u128,
     /// Window handles, list positions and tooltips can all change during a session.
     pub pin_key: String,
+    /// 注册时缓存应用路径，缺少提示文字时用它查找应用名，绘制时无需再查询进程。
+    pub exe: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
     callback: u32,
     version: u32,
+    /// 新版托盘协议中，应用可以主动要求显示标准文字提示。
+    show_tip: bool,
 }
 
 impl Icon {
@@ -48,13 +52,13 @@ impl Icon {
     }
 }
 
-fn pin_key(r: &Request, by_guid: bool) -> String {
+fn pin_key(r: &Request, by_guid: bool, path: &str) -> String {
     if by_guid {
         return format!("guid:{:032x}", r.guid);
     }
     let h = hwnd(r.hwnd);
-    if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
-        return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
+    if !path.is_empty() {
+        return format!("app:{}:{}", crate::util::file_stem(path).to_lowercase(), r.uid);
     }
     // A higher-integrity process may not allow a query for its executable.
     let mut name = [0u16; 256];
@@ -115,28 +119,32 @@ fn parse(b: &[u8]) -> Option<Request> {
     })
 }
 
-/// The icon clicked last and its place on screen.
-struct Clicked {
+/// 应用查询托盘图标位置时，需要同时核对图标身份和所在屏幕的物理坐标。
+struct Anchor {
     hwnd: isize,
     uid: u32,
     guid: u128,
     place: RECT,
 }
-static CLICKED: Mutex<Option<Clicked>> = Mutex::new(None);
+impl Anchor {
+    fn new(i: &Icon, place: RECT) -> Self {
+        Self { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place }
+    }
+}
+static CLICKED: Mutex<Option<Anchor>> = Mutex::new(None);
+static HOVERED: Mutex<Option<Anchor>> = Mutex::new(None);
 
-/// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there. It asks
-/// twice, for the corner and for the size. Explorer would name a place on its hidden taskbar.
-/// Only the icon clicked last is known. Questions about others still go to Explorer.
-fn whereabouts(b: &[u8], clicked: &Clicked) -> Option<isize> {
+/// Shell_NotifyIconGetRect 分两次查询左上角和宽高，其余图标仍由资源管理器回答。
+fn whereabouts(b: &[u8], anchor: &Anchor) -> Option<isize> {
     let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     if u(0)? != 0x3475_3423 {
         return None;
     }
     let guid = u128::from_le_bytes(b.get(24..40)?.try_into().unwrap());
-    let same = if guid != 0 { guid == clicked.guid } else { (u(16)? as i32 as isize, u(20)?) == (clicked.hwnd, clicked.uid) };
+    let same = if guid != 0 { guid == anchor.guid } else { (u(16)? as i32 as isize, u(20)?) == (anchor.hwnd, anchor.uid) };
     let (x, y) = match u(4)? {
-        1 => (clicked.place.left, clicked.place.top),
-        2 => (clicked.place.right - clicked.place.left, clicked.place.bottom - clicked.place.top),
+        1 => (anchor.place.left, anchor.place.top),
+        2 => (anchor.place.right - anchor.place.left, anchor.place.bottom - anchor.place.top),
         _ => return None,
     };
     same.then_some(((y as i16 as i32) << 16 | x as u16 as i32) as isize)
@@ -158,15 +166,16 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             true
         }),
         SETVERSION => at.map(|i| {
-            list[i].version = r.version;
-            false
+            // 应用常在添加图标后才指定协议版本，界面持有的副本也要同步更新。
+            std::mem::replace(&mut list[i].version, r.version) != r.version
         }),
         ADD | MODIFY => {
             if r.what == MODIFY && at.is_none() {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, by_guid), ..Default::default() });
+                let exe = crate::util::process_path(window_pid(r.hwnd)).unwrap_or_default();
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, by_guid, &exe), exe, ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -174,6 +183,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
+                if r.hwnd != o.hwnd {
+                    o.exe = crate::util::process_path(window_pid(r.hwnd)).unwrap_or_default();
+                }
                 (o.hwnd, o.uid) = (r.hwnd, r.uid);
             }
             if r.flags & NIF_MESSAGE.0 != 0 {
@@ -181,6 +193,10 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_TIP.0 != 0 {
                 o.tip = r.tip.clone();
+            }
+            // 仅更新图像的闪烁消息不能清掉上次选择的提示方式。
+            if r.flags & (NIF_TIP.0 | NIF_SHOWTIP.0) != 0 {
+                o.show_tip = r.flags & NIF_SHOWTIP.0 != 0;
             }
             if r.flags & NIF_ICON.0 != 0 {
                 if let Some(p) = image(r.hicon) {
@@ -417,8 +433,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                    if let Some(at) = CLICKED.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i)) {
-                        return LRESULT(at);
+                    for anchor in [&HOVERED, &CLICKED] {
+                        if let Some(at) = anchor.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i)) {
+                            return LRESULT(at);
+                        }
                     }
                 }
                 let through = if c.dwData == 0 { forward_appbar(w, c) } else { forward(m, w, l) };
@@ -556,7 +574,17 @@ pub enum Click {
     Middle,
 }
 
+mod hover;
+#[cfg(test)]
+mod hover_test;
 mod popup;
+pub use hover::Hover;
+
+/// 悬停和点击共用托盘协议的封包规则。旧版传图标编号，新版传有符号的屏幕坐标。
+fn notify(i: &Icon, msg: u32, x: i32, y: i32) -> bool {
+    let (w, l) = if i.version >= NOTIFYICON_VERSION_4 { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
+    unsafe { SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l)).is_ok() }
+}
 
 /// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) -> bool {
@@ -564,25 +592,23 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) -> bool {
         if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
             return false;
         }
-        *CLICKED.lock().unwrap() = Some(Clicked { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
+        *CLICKED.lock().unwrap() = Some(Anchor::new(i, place));
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
         if c == Click::Right && pid != 0 {
             popup::watch(pid, x, y);
         }
         let _ = AllowSetForegroundWindow(pid);
-        let modern = i.version >= 4;
         let mut ok = true;
         let mut send = |msg: u32| {
-            let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
-            ok &= SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l)).is_ok();
+            ok &= notify(i, msg, x, y);
         };
         send(WM_MOUSEMOVE);
         match c {
             Click::Left | Click::Open => {
                 send(WM_LBUTTONDOWN);
                 send(WM_LBUTTONUP);
-                if i.version >= 3 {
+                if i.version >= NOTIFYICON_VERSION {
                     send(NIN_SELECT);
                 }
                 if c == Click::Open {
@@ -597,7 +623,7 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) -> bool {
             Click::Right => {
                 send(WM_RBUTTONDOWN);
                 send(WM_RBUTTONUP);
-                if i.version >= 3 {
+                if i.version >= NOTIFYICON_VERSION {
                     send(WM_CONTEXTMENU);
                 }
             }
@@ -667,6 +693,25 @@ mod tests {
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
+    }
+    #[test]
+    fn hover_protocol_follows_registration_and_partial_updates() {
+        let mut icons = Vec::new();
+        let mut update = |r: Request| apply(&mut icons, &r, |_| None, drop);
+        let mut request = parse(&wire(ADD, 7, NIF_MESSAGE.0 | NIF_TIP.0 | NIF_SHOWTIP.0, "应用状态")).unwrap();
+        assert_eq!(update(request), Some(true));
+        request = parse(&wire(SETVERSION, 7, 0, "")).unwrap();
+        request.version = NOTIFYICON_VERSION_4;
+        assert_eq!(update(request), Some(true));
+        let mut repeat = parse(&wire(SETVERSION, 7, 0, "")).unwrap();
+        repeat.version = NOTIFYICON_VERSION_4;
+        assert_eq!(update(repeat), Some(false));
+        assert_eq!(update(parse(&wire(MODIFY, 7, NIF_ICON.0, "")).unwrap()), Some(false));
+        assert!(icons[0].show_tip);
+        assert_eq!(icons[0].version, NOTIFYICON_VERSION_4);
+        let custom = parse(&wire(MODIFY, 7, NIF_TIP.0, "应用状态")).unwrap();
+        assert_eq!(apply(&mut icons, &custom, |_| None, drop), Some(true));
+        assert!(!icons[0].show_tip);
     }
     /// As Proton VPN does it: the window comes with the icon and is left out afterwards.
     #[test]
@@ -748,7 +793,7 @@ mod tests {
             b
         };
         // On a screen to the left of the main one.
-        let mut i = Clicked { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
+        let mut i = Anchor { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
         let pair = |v: Option<isize>| v.map(|v| (v as i16, (v >> 16) as i16));
         assert_eq!(pair(whereabouts(&ask(1, 0xFFFF_FF00, 7, 0), &i)), Some((-300, 1030)));
         assert_eq!(pair(whereabouts(&ask(2, 0xFFFF_FF00, 7, 0), &i)), Some((32, 32)), "the size and not the other corner");

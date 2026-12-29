@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, taskbar, tray, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -58,6 +58,12 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+/// 离开图标后允许跨过浮窗间隙，进入预览时才继续检查鼠标位置。
+const TRAY_CROSS_MS: u64 = 260;
+const TRAY_CHECK_MS: u64 = 120;
+/// 应用异步创建预览时，稍后再决定是否需要文字提示。
+const TRAY_POPUP_MS: u64 = 180;
+const TRAY_LATE_MS: u64 = 500;
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -122,6 +128,12 @@ impl App {
             Grab::Arrange { zero, pitch } => self.drag_preview((x - zero) / pitch),
             Grab::None => {
                 self.point(n, Some((x, y)));
+                // 同一个图标内的移动不会改变命中结果，旧版客户端仍依赖这些消息。
+                if self.tray_hover.is_some() && !self.waiting(Tick::TrayLeave) {
+                    if let Some(hover) = &mut self.tray_hover {
+                        hover.moved(sx, sy);
+                    }
+                }
                 self.point_clip();
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
@@ -241,13 +253,21 @@ impl App {
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
-        self.pointer = at.map(|(x, y)| (win, x, y));
+        let previous = std::mem::replace(&mut self.pointer, at.map(|(x, y)| (win, x, y)));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
-            return;
+            // 点击后命中格子没变，但预览已关闭。只在鼠标再次移动时恢复，避免松手就重开。
+            let resume = self.tray_hover.is_none()
+                && previous != self.pointer
+                && !self.waiting(Tick::Tip)
+                && self.shown.tip.is_none()
+                && hit.is_some_and(|(_, slot, p)| p.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Tray(_))));
+            if !resume {
+                return;
+            }
         }
         let was = std::mem::replace(&mut self.hover, hit);
         self.try_wheel();
@@ -272,7 +292,12 @@ impl App {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
         }
-        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, r)| (s.clone(), r));
+        match (spot.as_ref().map(|(s, r)| (&s.act, *r)), at) {
+            (Some((Act::Tray(i), r)), Some((x, y))) => self.enter_tray_icon(n, *i, x, y, r),
+            _ => self.defer_tray_leave(),
+        }
+        let spot = spot.map(|(s, _)| s);
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
@@ -284,6 +309,69 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+    }
+
+    /// 固定栏和快捷设置共用同一套托盘交互。自动渲染时不向外部应用发送消息。
+    fn enter_tray_icon(&mut self, n: usize, i: usize, x: f32, y: f32, r: Rect) {
+        if self.run.hands_off {
+            return;
+        }
+        let (x, y) = self.screens[n].desktop_pixel(x, y);
+        let place = self.screens[n].desktop_rect(r);
+        if self.tray_hover.as_ref().is_some_and(|h| h.at(place) && self.st.tray.get(i).is_some_and(|icon| h.is_for(icon))) {
+            self.cancel(Tick::TrayLeave);
+            return;
+        }
+        self.stop_tray_hover();
+        self.tray_hover = self.st.tray.get(i).and_then(|icon| tray::Hover::begin(icon, x, y, place));
+    }
+
+    /// 重绘后重新核对图标与位置，避免列表重排时继续通知原来的应用。
+    fn tray_target_changed(&self) -> bool {
+        let (Some(hover), Some((win, slot, Some(place)))) = (&self.tray_hover, self.hover) else { return false };
+        if self.waiting(Tick::TrayLeave) {
+            return false;
+        }
+        let Some(n) = self.index(win) else { return true };
+        let screen = &self.screens[n];
+        let Some((s, r)) = screen.spot(slot, place) else { return true };
+        let Act::Tray(i) = s.act else { return true };
+        !self.st.tray.get(i).is_some_and(|icon| hover.is_for(icon)) || !hover.at(screen.desktop_rect(r))
+    }
+
+    /// 跨过图标与预览之间的空隙时只计时一次，其他控件的提示计时不受影响。
+    fn defer_tray_leave(&mut self) {
+        if self.tray_hover.is_some() && !self.waiting(Tick::TrayLeave) {
+            self.hide_tip();
+            self.cancel(Tick::TrayTip);
+            self.after(Tick::TrayLeave, TRAY_CROSS_MS);
+        }
+    }
+
+    /// 鼠标移入应用自己的预览后，保留图标位置和回调，直到它离开预览。
+    pub fn leave_tray_icon(&mut self) {
+        if self.tray_hover.as_ref().is_some_and(tray::Hover::over_popup) {
+            self.after(Tick::TrayLeave, TRAY_CHECK_MS);
+        } else {
+            self.tray_hover = None;
+        }
+    }
+
+    pub fn stop_tray_hover(&mut self) {
+        if self.tray_hover.take().is_some() {
+            if !self.waiting(Tick::TrayLeave) {
+                self.hide_tip();
+            }
+            self.cancel(Tick::TrayLeave);
+            self.cancel(Tick::TrayTip);
+        }
+    }
+
+    /// 部分应用按自己的延迟弹出预览。只复查一次，避免驻留时持续枚举窗口。
+    pub fn check_tray_tip(&mut self) {
+        if self.shown.tip.is_some() && self.tray_hover.as_ref().is_some_and(tray::Hover::popup_visible) {
+            self.hide_tip();
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
@@ -344,6 +432,20 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
+        if let (Act::Tray(i), Some(hover)) = (&s.act, &mut self.tray_hover) {
+            // 送达通知不保证客户端会弹窗。等应用处理完，再按实际可见性决定是否兜底。
+            if !self.st.tray.get(*i).is_some_and(|icon| hover.is_for(icon)) {
+                return;
+            }
+            if hover.open() {
+                self.after(Tick::Tip, TRAY_POPUP_MS);
+                return;
+            }
+            if hover.popup_visible() {
+                return;
+            }
+            self.after(Tick::TrayTip, TRAY_LATE_MS);
+        }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
                 self.close(false);
@@ -362,6 +464,7 @@ impl App {
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         self.point(n, Some((x, y)));
+        self.stop_tray_hover();
         self.hide_tip();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
@@ -1066,7 +1169,10 @@ impl App {
                 self.show_focus(None);
             }
         }
-        if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
+        // 即使格子编号没变，移除前一个图标也可能让同一格换了应用。
+        if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) || self.tray_target_changed() {
+            // 面板收起后指针下方可能已经没有可命中的控件，不一定再收到离开事件。
+            self.defer_tray_leave();
             self.hover = None;
         }
         if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {

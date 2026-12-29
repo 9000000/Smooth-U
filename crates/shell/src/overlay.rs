@@ -287,6 +287,17 @@ impl Overlay {
         self.point(sx - self.m.x, sy - self.m.y)
     }
 
+    /// 托盘回调和应用查询图标位置都使用桌面物理坐标，副屏原点可能为负。
+    pub fn desktop_pixel(&self, x: f32, y: f32) -> (i32, i32) {
+        (self.m.x + (x * self.scale).round() as i32, self.m.y + (y * self.scale).round() as i32)
+    }
+
+    pub fn desktop_rect(&self, r: Rect) -> windows::Win32::Foundation::RECT {
+        let (left, top) = self.desktop_pixel(r.x, r.y);
+        let (right, bottom) = self.desktop_pixel(r.right(), r.bottom());
+        windows::Win32::Foundation::RECT { left, top, right, bottom }
+    }
+
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
         let liquid = !solid && st.cfg.look.glass == smooth_core::config::Glass::Liquid;

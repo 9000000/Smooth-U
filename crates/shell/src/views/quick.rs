@@ -20,11 +20,18 @@ fn tray(st: &State) -> Vec<usize> {
 }
 
 fn tray_label(st: &State, i: usize) -> String {
-    let tip = &st.tray[i].tip;
-    if tip.is_empty() {
+    let icon = &st.tray[i];
+    if !icon.tip.trim().is_empty() {
+        return icon.tip.replace(['\r', '\n'], " ");
+    }
+    // 自绘预览的应用经常不提供文字。无障碍名称和普通提示也应能区分不同图标。
+    let name = smooth_platform::util::file_stem(&icon.exe);
+    if let Some(chat) = crate::app::im::messenger(&name) {
+        chat.to_owned()
+    } else if name.is_empty() {
         tr("App in the background").to_string()
     } else {
-        tip.replace(['\r', '\n'], " ")
+        st.apps.iter().find(|a| !a.name.is_empty() && a.target.eq_ignore_ascii_case(&icon.exe)).map_or(name, |a| a.name.clone())
     }
 }
 
@@ -531,6 +538,25 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_label_prefers_status_then_application_name() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.tray.push(smooth_platform::tray::Icon::default());
+        assert_eq!(tray_label(&st, 0), tr("App in the background"));
+        st.tray[0].exe = r"C:\Apps\Weixin.exe".into();
+        st.tray[0].tip = "  \n".into();
+        assert_eq!(tray_label(&st, 0), "微信");
+        st.tray[0].exe = r"C:\Apps\QQNT.exe".into();
+        assert_eq!(tray_label(&st, 0), "QQ");
+        st.tray[0].exe = r"C:\Apps\Sync.exe".into();
+        assert_eq!(tray_label(&st, 0), "Sync");
+        st.apps.push(smooth_platform::apps::App { target: r"C:\Apps\sync.exe".into(), name: "同步助手".into(), ..Default::default() });
+        assert_eq!(tray_label(&st, 0), "同步助手");
+        st.tray[0].tip = "同步助手\n已同步".into();
+        assert_eq!(tray_label(&st, 0), "同步助手 已同步");
+    }
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {

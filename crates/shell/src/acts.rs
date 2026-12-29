@@ -13,7 +13,6 @@ use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::RECT;
 
 /// Where an action was started.
 #[derive(Clone, Copy)]
@@ -595,16 +594,17 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
+        // 键盘也能激活图标，先结束悬停，避免预览与菜单同时占用同一位置。
+        self.stop_tray_hover();
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);
-            let (x, y) = point(at.x, at.y);
-            let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
+            let (x, y) = screen.desktop_pixel(at.x, at.y);
+            let place = screen.desktop_rect(at.from);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || (c != tray::Click::Open && self.shown.panel.is_none()) {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
-            if !tray::click(&t, c, x, y, RECT { left, top, right, bottom }) && wins::elevated(tray::owner_pid(&t)) {
+            if !tray::click(&t, c, x, y, place) && wins::elevated(tray::owner_pid(&t)) {
                 self.say(
                     tr("In the background"),
                     match smooth_core::i18n::language_code() {
