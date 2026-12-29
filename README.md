@@ -14,7 +14,11 @@ Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https:/
 
 ## 0.6.4 更新
 
-修复部分电脑打开系统状态或蓝牙面板时闪退的问题。新版支持[液态玻璃参数调整](docs/liquid-glass.md)，修复反复切换外观后的内存增长。通知显示时长可选「持续」，点击或关闭后再显示下一条。更新检查新增[签名备用源](docs/update-mirror.md)。
+修复部分电脑打开系统状态或蓝牙面板时闪退的问题。
+
+新版重做了“液态玻璃”提升了整体运行效率，且流畅度获得大幅提升，并支持[液态玻璃参数调整](docs/liquid-glass.md)，修复反复切换外观后的内存增长。
+
+通知显示时长可选「持续」，点击或关闭后再显示下一条。更新检查新增[签名备用源](docs/update-mirror.md)。
 
 [下载 0.6.4](https://github.com/Walifun/Smooth-U/releases/tag/v0.6.4) · [完整更新日志](CHANGELOG.md#064)
 
