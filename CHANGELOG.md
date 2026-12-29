@@ -18,6 +18,14 @@
 - 支持图片文字识别、链接二维码、本地加密剪贴板和设置导入导出。设置增加搜索，支持从右到左的语言布局。
 - 保留液态玻璃和灵动动画、精简状态栏、持续通知、国内聊天软件提醒、平滑滚动、无线设备电量和高优先登录启动。
 
+### 界面和交互修复
+
+- 胶囊恢复与其他悬浮栏相同的常规高度，修复音乐封面随播放器刷新消失的问题。专注计时按钮补全「分钟」。
+- 横向任务栏的开始菜单从应用栏展开后在屏幕水平居中。「所有应用」与「已固定」「最近使用」两侧对齐。
+- 输入法回到电量和日期之间，支持分别切换输入模式和输入法。
+- 音量混合器恢复每个应用的独立静音按钮，静音时保留音量刻度。
+- 状态面板默认收起可弹出的移动存储器，修正快捷按钮的箭头对齐，底部优先显示外设电量。
+
 ### 架构
 
 - x64 沿用原下载文件名及签名备用渠道。原生 ARM64 构建使用独立文件名，只通过 GitHub 获取对应架构的更新。
@@ -109,7 +117,7 @@ Windows 11 x64 用户可下载 **Smooth-U-x64.zip** 解压运行，或直接下�
 
 感谢 [basarersek/smooth](https://github.com/basarersek/smooth)、[ShouHe158/Smooth-U](https://github.com/ShouHe158/Smooth-U) 和原项目 [fursonek/smooth](https://github.com/fursonek/smooth) 的贡献者。
 
-## 0.7.0
+## Upstream Smooth 0.7.0
 
 Nearly all of this was proposed, sent in or reported by you: 773 pull requests and 563 issues were gone through for it. Most of what is new
 is off until you switch it on, so Smooth looks as before, and the settings have a search field to find it.
