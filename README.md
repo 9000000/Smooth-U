@@ -8,6 +8,8 @@ Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https:/
 
 ## 0.7.0 更新
 
+###重大更新！
+
 同步 [Smooth v0.7.0](https://github.com/fursonek/smooth/releases/tag/v0.7.0)，支持竖向任务栏、左右分区、虚拟桌面、歌词、显卡监控、设置搜索与导入导出。保留 Smooth U 的液态玻璃、简体中文、农历节日、网易云音乐控制及精简状态栏。可在「设置」左上角搜索功能。
 
 [下载 0.7.0](https://github.com/Walifun/Smooth-U/releases/tag/v0.7.0) · [查看使用说明](docs/zh-CN.md#070-使用说明) · [合并记录](CHANGELOG.md#070)
@@ -129,4 +131,4 @@ cargo build --release --locked -p smooth-shell
 
 ### 赞助名单
 
-等待首位赞助者　·　[查看官网赞助名单](https://smoothu.walifun.com/#sponsors)
+CENT-壹佰　·　[查看官网赞助名单](https://smoothu.walifun.com/#sponsors)
