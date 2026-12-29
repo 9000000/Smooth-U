@@ -10,7 +10,7 @@ Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https:/
 
 - 独立的开始菜单。
 - 隐藏任务栏后仍能看见的精简状态栏。
-- 开机高优先级启动。
+- 加入开机高优先级启动开关。
 - 中国通迅软件通知的支持。
 - 中国音乐app的支持。
 - 更好的UI细节布局。
