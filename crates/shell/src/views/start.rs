@@ -95,8 +95,14 @@ fn list_height(st: &State, preview: bool) -> f32 {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    let top = a.cut_top(48.0);
-    ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    let mut top = a.cut_top(48.0);
+    if st.renaming.is_some() {
+        ui.icon_button(top.cut_right(44.).center(36., 36.), g::CLOSE, tr("Cancel"), Act::CancelRename);
+        ui.icon_button(top.cut_right(44.).center(36., 36.), g::CHECK, tr("Rename folder"), Act::Submit(Field::FolderName));
+        ui.field(top, Field::FolderName, tr("Rename folder"), Some(g::EDIT), 15.);
+    } else {
+        ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    }
     a.cut_top(12.0);
     if searching(st) {
         return results(ui, a);
@@ -180,7 +186,7 @@ fn pin(ui: &mut Ui, r: Rect, group: &[String]) {
     if group.len() == 1 {
         tile(ui, r, id);
     } else {
-        let label = format!("{} · {}", tr("Folder"), group.len());
+        let label = ui.st.cfg.bar.folder_names.get(id).cloned().unwrap_or_else(|| format!("{} · {}", tr("Folder"), group.len()));
         let panel = rect(q.cx() - 23.0, q.y + 9.0, 46.0, 46.0);
         ui.p.fill(panel, 12.0, c.track);
         for (n, app) in group.iter().take(4).enumerate() {
@@ -208,7 +214,7 @@ pub fn body(ui: &mut Ui) {
             ui.button(row.cut_left(105.0), Some(g::BACK), tr("Back"), Kind::Normal, Act::Folder(f[0].clone()));
             let right = row.cut_right(140.0);
             ui.button(right, None, tr("Ungroup folder"), Kind::Quiet, Act::Ungroup(f[0].clone()));
-            ui.center(&format!("{} · {}", tr("Folder"), f.len()), row, 13.0, 600, c.text);
+            ui.center(&format!("{} · {}", st.cfg.bar.folder_names.get(&f[0]).map_or(tr("Folder"), String::as_str), f.len()), row, 13.0, 600, c.text);
         }
         let pins = grid(st);
         if pins.is_empty() {

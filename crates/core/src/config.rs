@@ -234,6 +234,10 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    pub lock_apps: bool,
+    pub tray_preview: bool,
+    pub tray_order: Vec<String>,
+    pub folder_names: BTreeMap<String, String>,
     pub start_folders: Vec<Vec<String>>,
     pub collapsed: [bool; 3],
     /// Persistent notification icon identities, in the order they were pinned.
@@ -510,6 +514,10 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            lock_apps: false,
+            tray_preview: false,
+            tray_order: vec![],
+            folder_names: BTreeMap::new(),
             start_folders: vec![],
             collapsed: [false; 3],
             tray_pins: vec![],
@@ -651,9 +659,18 @@ impl Config {
         self.compact.inset = self.compact.inset.min(50);
         let pins = self.bar.start_pins.as_deref().unwrap_or_default();
         let mut assigned = std::collections::HashSet::new();
+        let mut names = std::mem::take(&mut self.bar.folder_names);
         self.bar.start_folders.retain_mut(|f| {
+            let name = f.iter().find_map(|id| names.remove(id));
             f.retain(|id| pins.contains(id) && assigned.insert(id.clone()));
-            f.len() >= 2
+            if f.len() >= 2 {
+                if let Some(name) = name {
+                    self.bar.folder_names.insert(f[0].clone(), name);
+                }
+                true
+            } else {
+                false
+            }
         });
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0., Look::THICKEST) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -713,11 +730,18 @@ mod tests {
         cfg.compact.time = false;
         cfg.bar.start_pins = Some(vec!["a".into(), "b".into(), "c".into()]);
         cfg.bar.start_folders = vec![vec!["a".into(), "b".into()]];
+        assert!(!cfg.bar.lock_apps);
+        cfg.bar.lock_apps = true;
+        assert!(!cfg.bar.tray_preview);
+        cfg.bar.tray_preview = true;
+        cfg.bar.folder_names.insert("a".into(), "工作".into());
+        cfg.bar.tray_order = vec!["app:test:2".into(), "app:test:1".into()];
         cfg.bar.collapsed = [true, false, true];
         assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
         cfg.bar.start_pins.as_mut().unwrap().remove(0);
         cfg.repair();
         assert!(cfg.bar.start_folders.is_empty());
+        assert!(cfg.bar.folder_names.is_empty());
         assert_eq!(cfg.bar.start_pins.unwrap(), ["b", "c"]);
     }
 

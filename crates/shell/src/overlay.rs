@@ -158,6 +158,7 @@ pub struct Overlay {
     strip: Option<Strip>,
     strip_at: Option<Instant>,
     pub bar: Vec<(Island, Surface)>,
+    apps_anchor: Option<layout::AppsAnchor>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
@@ -229,6 +230,7 @@ impl Overlay {
             strip: None,
             strip_at: None,
             bar: vec![],
+            apps_anchor: None,
             carriers: vec![],
             pop: None,
             sheet: None,
@@ -269,6 +271,17 @@ impl Overlay {
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
         self.point(sx - self.m.x, sy - self.m.y)
+    }
+
+    /// 托盘回调和应用查询图标位置都使用桌面物理坐标，副屏原点可能为负。
+    pub fn desktop_pixel(&self, x: f32, y: f32) -> (i32, i32) {
+        (self.m.x + (x * self.scale).round() as i32, self.m.y + (y * self.scale).round() as i32)
+    }
+
+    pub fn desktop_rect(&self, r: Rect) -> windows::Win32::Foundation::RECT {
+        let (left, top) = self.desktop_pixel(r.x, r.y);
+        let (right, bottom) = self.desktop_pixel(r.right(), r.bottom());
+        windows::Win32::Foundation::RECT { left, top, right, bottom }
     }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
@@ -371,8 +384,14 @@ impl Overlay {
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
-        let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
-        let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        let mut grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
+        let locked = st.cfg.bar.lock_apps && self.side != Side::Compact;
+        let mut places = layout::islands(st, &sh, &mut self.ctx, if locked { None } else { grown });
+        if locked {
+            layout::AppsAnchor::place(&mut self.apps_anchor, st, &mut self.ctx, &mut places, &mut grown);
+        } else if !st.cfg.bar.lock_apps {
+            self.apps_anchor = None;
+        }
         let compact = self.side == Side::Compact;
         if compact {
             if let Some((_, r)) = places.iter_mut().find(|p| p.0 == Island::Status) {
@@ -388,7 +407,7 @@ impl Overlay {
             }
         }
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
-        if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
+        if !locked && matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
             if let (Some(old), Some((_, new))) = (old, places.iter().find(|p| p.0 == Island::Status)) {
                 let dx = old.rect.x - new.x;
@@ -417,7 +436,7 @@ impl Overlay {
 
         let mut old = std::mem::take(&mut self.bar);
         for (i, r) in &places {
-            let what = panel.as_ref().map(|p| &p.what).filter(|w| grows_from(st, w) == Some(*i)).cloned().unwrap_or(if compact && *i == Island::Status { What::Compact } else { What::Island(*i) });
+            let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|g| g.0 == *i)).cloned().unwrap_or(if compact && *i == Island::Status { What::Compact } else { What::Island(*i) });
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
@@ -502,7 +521,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
+                w if (st.cfg.bar.floating_panels || locked) && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };

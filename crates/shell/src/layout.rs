@@ -84,6 +84,109 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// Per-screen baseline. Only deliberate placement changes or a different
+/// application count establish a new anchor, never a changing pill label.
+pub struct AppsAnchor {
+    width: f32,
+    tasks: usize,
+    slots: usize,
+    order: Vec<Island>,
+    position: u8,
+    positions: std::collections::BTreeMap<Island, u8>,
+    home: Vec<(Island, Rect)>,
+}
+impl AppsAnchor {
+    pub fn place(saved: &mut Option<Self>, st: &State, ctx: &mut Ctx, row: &mut Vec<(Island, Rect)>, grown: &mut Option<(Island, (f32, f32))>) {
+        let tasks = st.tasks_on(ctx.monitor).len();
+        let bar = &st.cfg.bar;
+        let position = bar.position(Island::Apps);
+        if saved.as_ref().is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.position != position || a.order != bar.order) {
+            *saved = Some(Self { width: ctx.w, tasks, slots: ctx.apps, position, positions: bar.positions.clone(), order: bar.order.clone(), home: row.clone() });
+        }
+        let a = saved.as_mut().unwrap();
+        // Manual sliders still reposition the neighbours while the dock stays locked.
+        if a.positions != bar.positions {
+            for (i, r) in &mut a.home {
+                if *i != Island::Apps {
+                    if let Some((_, new)) = row.iter().find(|p| p.0 == *i) {
+                        *r = *new;
+                    }
+                }
+            }
+            a.positions.clone_from(&bar.positions);
+        }
+        ctx.apps = a.slots;
+        let Some(at) = row.iter().position(|p| p.0 == Island::Apps) else { return };
+        let home = |i| a.home.iter().find(|p| p.0 == i).map(|p| p.1);
+        let Some(apps) = home(Island::Apps) else { return };
+        row[at].1 = apps;
+        let bottom = bar.edge == Edge::Bottom;
+        row[at].1.y = if bottom { ctx.h - INSET - apps.h } else { INSET };
+        let mut panel_fits = grown.is_none();
+        for left in [true, false] {
+            let mut edge = if left { apps.x - GAP } else { apps.right() + GAP };
+            let count = if left { at } else { row.len() - at - 1 };
+            for n in 0..count {
+                let (kind, r) = &mut row[if left { at - 1 - n } else { at + 1 + n }];
+                if let Some((_, (w, h))) = grown.filter(|g| g.0 == *kind) {
+                    panel_fits = if left { edge - w >= MARGIN } else { edge + w <= ctx.w - MARGIN };
+                    if !panel_fits {
+                        break;
+                    }
+                    r.w = w;
+                    r.h = h;
+                    r.y = if bottom { ctx.h - INSET - h } else { INSET };
+                }
+                let base = home(*kind).unwrap_or(*r);
+                r.x = if left { edge.min(base.right()).max(MARGIN + r.w).min(edge) - r.w } else { edge.max(base.x).min(ctx.w - MARGIN - r.w).max(edge) };
+                edge = if left { r.x - GAP } else { r.right() + GAP };
+            }
+        }
+        if !panel_fits {
+            *grown = None;
+            Self::place(saved, st, ctx, row, grown);
+            return;
+        }
+        // Keep mandatory controls reachable on a narrow monitor when a long
+        // notification no longer fits between the dock and the screen edge.
+        let mut line = bar::H;
+        row.retain_mut(|(kind, r)| {
+            if r.x >= MARGIN && r.right() <= ctx.w - MARGIN {
+                return true;
+            }
+            if !kind.fixed() || grown.is_some() {
+                return false;
+            }
+            line += GAP;
+            r.y = if bottom { ctx.h - INSET - line - r.h } else { INSET + line };
+            r.x = r.x.clamp(MARGIN, (ctx.w - MARGIN - r.w).max(MARGIN));
+            line += r.h;
+            true
+        });
+    }
+}
+
+#[test]
+fn locked_apps_keep_their_bounds() {
+    let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+    st.cfg.bar.lock_apps = true;
+    let mut ctx = Ctx { w: 1500., h: 900., apps: 4, flat: false, monitor: 1 };
+    let base = vec![(Island::Pill, rect(432., 849., 160., 40.)), (Island::Apps, rect(600., 849., 300., 40.)), (Island::Status, rect(908., 849., 180., 40.))];
+    let mut saved = None;
+    AppsAnchor::place(&mut saved, &st, &mut ctx, &mut base.clone(), &mut None);
+    for (i, w) in [(Island::Pill, 450.), (Island::Status, 456.), (Island::Pill, 710.)] {
+        let mut row = base.clone();
+        row[0].1.w = 225.;
+        row[1].1.x += 40.;
+        let mut grown = Some((i, (w, 480.)));
+        AppsAnchor::place(&mut saved, &st, &mut ctx, &mut row, &mut grown);
+        assert_eq!(row[1].1.x, 600.);
+        assert_eq!(row[0].1.right(), 592.);
+        assert_eq!(row[2].1.x, 908.);
+        assert_eq!(grown.is_some(), w < 600.);
+    }
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };

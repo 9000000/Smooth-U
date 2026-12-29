@@ -37,6 +37,15 @@ pub fn open(st: &State) -> Option<&Vec<String>> {
 }
 
 fn save(bar: &mut Bar, groups: Vec<Vec<String>>) {
+    // Extraction can move the old leader outside the group before config repair.
+    let mut names = std::mem::take(&mut bar.folder_names);
+    for old in &bar.start_folders {
+        if let Some(name) = names.remove(&old[0]) {
+            if let Some(new) = groups.iter().find(|g| g.len() > 1 && g.iter().any(|id| old.contains(id))) {
+                bar.folder_names.insert(new[0].clone(), name);
+            }
+        }
+    }
     bar.start_pins = Some(groups.iter().flatten().cloned().collect());
     bar.start_folders = groups.into_iter().filter(|g| g.len() > 1).collect();
 }
@@ -133,6 +142,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_label_follows_the_group() {
+        let mut b = Bar::default();
+        save(&mut b, vec![vec!["a".into(), "b".into(), "c".into()]]);
+        b.folder_names.insert("a".into(), "项目".into());
+        save(&mut b, vec![vec!["c".into(), "b".into(), "a".into()]]);
+        assert_eq!(b.folder_names["c"], "项目");
+        save(&mut b, vec![vec!["b".into(), "a".into()], vec!["c".into()]]);
+        assert_eq!(b.folder_names["b"], "项目");
+        save(&mut b, vec![vec!["b".into()], vec!["a".into()], vec!["c".into()]]);
+        assert!(b.folder_names.is_empty());
+    }
     #[test]
     fn move_group_and_round_trip() {
         let mut g: Vec<Vec<String>> = ["a", "b", "c", "d"].map(|s| vec![s.into()]).into();

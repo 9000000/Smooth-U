@@ -107,6 +107,7 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    FolderName,
     Program,
     Search,
     Todo,
@@ -171,6 +172,8 @@ pub enum Act {
     Folder(String),
     Extract(String),
     Ungroup(String),
+    RenameFolder(String),
+    CancelRename,
     ChooseKeyboard(os::language::Key),
     ToggleInputMode,
     SelectIsland(Island),
@@ -383,6 +386,7 @@ pub enum Pill {
 
 pub struct State {
     pub folder: Option<String>,
+    pub renaming: Option<String>,
     pub pin_drag: Option<crate::pins::Drag>,
     pub input: os::language::Status,
     pub preview: crate::arrange::Preview,
@@ -442,6 +446,7 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    pub tray_drag: Option<(String, Option<(String, bool)>)>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -487,6 +492,7 @@ impl State {
         let now = os::util::local_now();
         State {
             folder: None,
+            renaming: None,
             pin_drag: None,
             input: Default::default(),
             preview: Default::default(),
@@ -537,6 +543,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_drag: None,
             weather: None,
             towns: vec![],
             events: vec![],

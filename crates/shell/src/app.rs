@@ -100,6 +100,10 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    /// 留出从图标移入应用预览的时间。
+    TrayLeave,
+    /// 迟到的原生预览出现时收起文字提示。
+    TrayTip,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
 }
@@ -262,6 +266,7 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
+    pub tray_hover: Option<tray::Hover>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -383,6 +388,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
+            tray_hover: None,
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -699,6 +705,8 @@ impl App {
             Tick::Wheel => self.watch_wheel(),
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::TrayLeave => self.leave_tray_icon(),
+            Tick::TrayTip => self.check_tray_tip(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1511,6 +1519,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
+        self.stop_tray_hover();
         self.game_start = Default::default();
         self.cancel(Tick::NativeStart);
         self.release_start();
@@ -1579,6 +1588,7 @@ impl App {
             taskbar::finish(Duration::from_millis(300));
             tray::start(self.link.post(Msg::Tray));
         } else if on {
+            self.stop_tray_hover();
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
@@ -1968,6 +1978,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.stop_tray_hover();
         if what != What::Start {
             self.release_start();
         }
@@ -2002,6 +2013,7 @@ impl App {
                 screen.vanish(false);
             }
         }
+        let calendar_switch = matches!((self.panel(), &what), (Some(What::Home), What::Clock) | (Some(What::Clock), What::Home));
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
@@ -2014,7 +2026,7 @@ impl App {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
         if fresh || was {
-            self.prepare(&what);
+            self.prepare(&what, calendar_switch);
         }
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
@@ -2044,7 +2056,7 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     /// Have ready what a panel is going to show.
-    fn prepare(&mut self, w: &What) {
+    fn prepare(&mut self, w: &What, calendar_switch: bool) {
         self.st.mixer = false;
         let _ = self.to.media.send(media::Cmd::Expanded(matches!(w, What::Home)));
         let watch = matches!(w, What::Quick(Quick::Sound) | What::Home);
@@ -2052,6 +2064,7 @@ impl App {
         match w {
             What::Start => {
                 self.st.folder = None;
+                self.st.renaming = None;
                 self.st.pin_drag = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
@@ -2064,7 +2077,9 @@ impl App {
             What::Clips => self.open_clips(),
             What::Home | What::Clock => {
                 self.st.now = util::local_now();
-                self.st.day = self.st.today();
+                if !calendar_switch {
+                    self.st.day = self.st.today();
+                }
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -2107,6 +2122,9 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        if matches!(self.panel(), Some(What::Quick(_))) && !self.tray_hover.as_ref().is_some_and(tray::Hover::over_popup) {
+            self.stop_tray_hover();
+        }
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
@@ -2165,6 +2183,7 @@ impl App {
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.stop_tray_hover();
         if what == What::Menu(Menu::Keyboard) {
             self.input_target = Some(wins::foreground());
             let _ = self.to.language.send(os::language::Cmd::Menu(self.input_target));
@@ -2294,7 +2313,7 @@ impl App {
     }
 
     /// Is the menu of a tray icon open, or about to be? The bar does not leave from under it.
-    fn in_tray_menu(&self) -> bool {
+    pub(crate) fn in_tray_menu(&self) -> bool {
         self.tray_menu.as_ref().is_some_and(|m| matches!(m.focus, MenuFocus::Waiting) || wins::menu_of(m.pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
     fn clear_tray_menu(&mut self) {
@@ -2334,6 +2353,13 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
+                // 删除图标或更换回调时立即结束旧预览。单纯闪烁不应重置悬停计时。
+                if self.tray_hover.as_ref().is_some_and(|h| !v.iter().any(|i| i.available() && h.is_for(i))) {
+                    if !self.waiting(Tick::TrayLeave) {
+                        self.hover = None;
+                    }
+                    self.stop_tray_hover();
+                }
                 self.tray_messages(&v);
                 let mut icons = self.st.icons.borrow_mut();
                 icons.retain(|k, _| !k.starts_with("tray:"));
@@ -2506,6 +2532,9 @@ impl App {
         if was == now {
             return;
         }
+        if was.bar.tray_preview != now.bar.tray_preview {
+            self.stop_tray_hover();
+        }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
         // Optical controls only change shader constants. Keep the capture and swap chains.
@@ -2655,6 +2684,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.stop_tray_hover();
         jobs::stop_glass();
         smooth_compose::liquid_gpu::LiquidGpu::close();
         self.screen_time();

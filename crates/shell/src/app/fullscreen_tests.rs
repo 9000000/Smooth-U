@@ -313,3 +313,91 @@ fn glass_mode_cycles() -> Result<()> {
     assert!(sum(&live_samples[8..]) <= sum(&live_samples[1..4]) + 3 * 8192, "{live_samples:?}");
     Ok(())
 }
+
+#[test]
+#[ignore = "isolated shell with synthetic icons and a temporary profile"]
+fn interaction_regression() -> Result<()> {
+    assert!(std::env::var_os("SMOOTH_HOME").is_some() && !util::data_dir().exists());
+    unsafe {
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
+    }
+    let _queue =
+        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+    unsafe {
+        windows::Win32::System::Ole::OleInitialize(None)?;
+    }
+    let mut app = App::new(Run { logon: true, hands_off: true, screens: 1 })?;
+
+    let monitor = app.screens[0].m.id;
+    let panel = |what| Some(Panel { what, monitor, from: rect(0., 0., 0., 0.) });
+    app.st.cfg.bar.start_pins = Some(vec!["a".into(), "b".into()]);
+    app.st.cfg.bar.start_folders = vec![vec!["a".into(), "b".into()]];
+    app.st.cfg.bar.lock_apps = true;
+    app.st.cfg.bar.hide = Hide::Never;
+    app.shown.panel = panel(What::Start);
+    app.dirty = topic::ALL;
+    app.settle();
+    app.act(Act::RenameFolder("a".into()), app.keyboard());
+    for c in "常用工具".chars() {
+        app.typed(c);
+    }
+    app.submit(Field::FolderName);
+    assert_eq!(app.st.cfg.bar.folder_names["a"], "常用工具");
+    let apps = app.screens[0].island(Island::Apps).unwrap();
+    app.shown.panel = panel(What::Quick(Quick::Main));
+    let icons = ["a", "b", "c"].map(|key| {
+        let mut i = tray::Icon::default();
+        i.pin_key = key.into();
+        i.image = Some(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        i
+    });
+    app.tray(tray::Event::Icons(icons.into()));
+    app.dirty = topic::ALL;
+    app.settle();
+    let screen = &app.screens[0];
+    assert_eq!(screen.island(Island::Apps).unwrap().x, apps.x);
+    let slot = app.front().unwrap().1;
+    let spots: Vec<_> = screen
+        .surface(slot)
+        .unwrap()
+        .page
+        .order()
+        .into_iter()
+        .filter_map(|place| {
+            let (s, r) = screen.spot(slot, place)?;
+            matches!(s.act, Act::Tray(_)).then_some((place, r, s.drag.clone()))
+        })
+        .collect();
+    assert_eq!(spots.len(), 3);
+    let h = screen.input;
+    let x = screen.m.x + ((spots[2].1.cx() + 6.) * screen.scale).round() as i32;
+    let y = screen.m.y + (spots[2].1.cy() * screen.scale).round() as i32;
+    // Neither setting may lose the built-in tip when the application has no native popup.
+    for enabled in [false, true] {
+        app.set(|c| c.bar.tray_preview = enabled);
+        app.hover = Some((h, slot, Some(spots[0].0)));
+        app.pointer = Some((h, spots[0].1.cx(), spots[0].1.cy()));
+        app.show_tip();
+        assert!(matches!(app.shown.tip.as_ref().map(|p| &p.what), Some(What::Tip(t)) if !t.is_empty()));
+        assert!(app.tray_hover.is_none());
+        app.shown.tip = None;
+    }
+    app.grab =
+        crate::input::Grab::Press { win: h, slot, place: spots[0].0, label: String::new(), button: win::Button::Left, x: spots[0].1.cx(), y: spots[0].1.cy(), drag: spots[0].2.clone(), take: None };
+    app.input(Ev::Move(h, x, y));
+    assert!(app.st.tray_drag.is_some());
+    app.show_tip();
+    assert!(app.shown.tip.is_none() && app.tray_hover.is_none());
+    app.input(Ev::Release(h, win::Button::Left, x, y));
+    assert_eq!(app.st.cfg.bar.tray_order, ["b", "c", "a"]);
+    assert!(!app.waiting(Tick::Tip));
+    app.open(What::Home, Some(monitor), None);
+    let day = smooth_core::date::Date::new(2026, 2, 17);
+    app.act(Act::Day(day), app.keyboard());
+    app.act(Act::Open(What::Clock), app.keyboard());
+    assert_eq!(app.st.day, day);
+    app.act(Act::Open(What::Home), app.keyboard());
+    assert_eq!(app.st.day, day);
+    app.leave();
+    Ok(())
+}

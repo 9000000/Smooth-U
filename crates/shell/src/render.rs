@@ -235,6 +235,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Quick(Quick::Wifi)
         }
         "clock" => What::Clock,
+        "home-lunar" | "home-lunar-week" => {
+            st.day = smooth_core::date::Date::new(2026, 2, 17);
+            st.month = name == "home-lunar";
+            st.cfg.home.calendar = true;
+            What::Home
+        }
+        "clock-lunar" => {
+            st.day = smooth_core::date::Date::new(2026, 2, 17);
+            What::Clock
+        }
+        "start-renaming" => {
+            let pins = crate::views::start::pinned(st);
+            st.cfg.bar.start_folders = vec![pins[..3].to_vec()];
+            st.renaming = Some(pins[0].clone());
+            st.field = Some(Field::FolderName);
+            st.drafts.insert(Field::FolderName, smooth_core::edit::TextBox::new("创作工具"));
+            What::Start
+        }
         "bluetooth" => What::Quick(Quick::Bluetooth),
         "mixer" | "mixer-empty" => {
             st.mixer = true;

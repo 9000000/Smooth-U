@@ -66,7 +66,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Folder(id) => vec![i(g::APPS, tr("Ungroup folder"), Act::Ungroup(id.clone()))],
+        Menu::Folder(id) => vec![i(g::EDIT, tr("Rename folder"), Act::RenameFolder(id.clone())), i(g::APPS, tr("Ungroup folder"), Act::Ungroup(id.clone()))],
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];

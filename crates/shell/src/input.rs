@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, taskbar, tray, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -41,6 +41,7 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Pin(String),
+    Tray(Slot),
     Island(Island),
     Arrange {
         zero: f32,
@@ -58,6 +59,37 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
+/// 离开图标后允许跨过浮窗间隙，进入预览时才继续检查鼠标位置。
+const TRAY_CROSS_MS: u64 = 260;
+const TRAY_CHECK_MS: u64 = 120;
+/// 应用异步创建预览时，稍后再决定是否需要文字提示。
+const TRAY_POPUP_MS: u64 = 180;
+const TRAY_LATE_MS: u64 = 500;
+
+fn reorder_tray(order: &mut Vec<String>, current: &[String], source: &str, target: &str, after: bool) {
+    for k in current {
+        if !order.contains(k) {
+            order.push(k.clone());
+        }
+    }
+    if source == target || !order.iter().any(|k| k == target) {
+        return;
+    }
+    if let Some(i) = order.iter().position(|k| k == source) {
+        let key = order.remove(i);
+        let j = order.iter().position(|k| k == target).unwrap();
+        order.insert(j + usize::from(after), key);
+    }
+}
+#[test]
+fn tray_order_survives_refresh() {
+    let keys = ["a", "b", "c"].map(String::from);
+    let mut v = vec![];
+    reorder_tray(&mut v, &keys, "a", "c", true);
+    assert_eq!(v, ["b", "c", "a"]);
+    reorder_tray(&mut v, &keys, "c", "b", false);
+    assert_eq!(v, ["c", "b", "a"]);
+}
 
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
@@ -121,10 +153,17 @@ impl App {
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
+            Grab::Tray(slot) => self.tray_target(n, *slot, x, y),
             Grab::Pin(id) => self.drag_pin(n, id.clone(), x, y),
             Grab::Arrange { zero, pitch } => self.drag_preview((x - zero) / pitch),
             Grab::None => {
                 self.point(n, Some((x, y)));
+                // 同一个图标内的移动不会改变命中结果，旧版客户端仍依赖这些消息。
+                if self.tray_hover.is_some() && !self.waiting(Tick::TrayLeave) {
+                    if let Some(hover) = &mut self.tray_hover {
+                        hover.moved(sx, sy);
+                    }
+                }
                 self.point_clip();
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
@@ -143,6 +182,15 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (slot, Some(key)) if far > APP_DRAG && matches!(self.screens[n].spot(*slot, *place).map(|(s, _)| &s.act), Some(Act::Tray(_))) => {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::Tray(slot);
+                        self.st.tray_drag = Some((key, None));
+                        self.tray_target(n, slot, x, y);
+                    }
                     (Slot::Pop, Some(id)) if far > APP_DRAG && self.panel() == Some(&What::Start) => {
                         let place = *place;
                         self.hide_tip();
@@ -244,13 +292,22 @@ impl App {
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
-        self.pointer = at.map(|(x, y)| (win, x, y));
+        let previous = std::mem::replace(&mut self.pointer, at.map(|(x, y)| (win, x, y)));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
-            return;
+            // 点击后命中格子没变，但预览已关闭。只在鼠标再次移动时恢复，避免松手就重开。
+            let resume = self.st.cfg.bar.tray_preview
+                && self.tray_hover.is_none()
+                && previous != self.pointer
+                && !self.waiting(Tick::Tip)
+                && self.shown.tip.is_none()
+                && hit.is_some_and(|(_, slot, p)| p.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Tray(_))));
+            if !resume {
+                return;
+            }
         }
         let was = std::mem::replace(&mut self.hover, hit);
         self.try_wheel();
@@ -275,7 +332,17 @@ impl App {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
         }
-        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, r)| (s.clone(), r));
+        // Only a return from the popup to the same icon keeps a preview alive.
+        // Wait for Tick::Tip before enumerating windows or notifying a new owner.
+        if let Some(h) = &self.tray_hover {
+            match spot.as_ref().map(|(s, r)| (&s.act, *r)) {
+                Some((Act::Tray(i), r)) if h.at(self.screens[n].desktop_rect(r)) && self.st.tray.get(*i).is_some_and(|icon| h.is_for(icon)) => self.cancel(Tick::TrayLeave),
+                Some((Act::Tray(_), _)) => self.stop_tray_hover(),
+                _ => self.defer_tray_leave(),
+            }
+        }
+        let spot = spot.map(|(s, _)| s);
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
@@ -287,6 +354,68 @@ impl App {
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
+    }
+
+    fn enter_tray_icon(&mut self, n: usize, i: usize, r: Rect) {
+        if !self.st.cfg.bar.tray_preview || self.run.hands_off || self.in_tray_menu() || self.tray_hover.is_some() {
+            return;
+        }
+        let Some((win, x, y)) = self.pointer else { return };
+        let screen = &self.screens[n];
+        if win != screen.input || !r.contains(x, y) {
+            return;
+        }
+        let (x, y) = screen.desktop_pixel(x, y);
+        let place = screen.desktop_rect(r);
+        self.tray_hover = self.st.tray.get(i).filter(|icon| icon.available()).and_then(|icon| tray::Hover::begin(icon, x, y, place));
+    }
+
+    /// 重绘后重新核对图标与位置，避免列表重排时继续通知原来的应用。
+    fn tray_target_changed(&self) -> bool {
+        let (Some(hover), Some((win, slot, Some(place)))) = (&self.tray_hover, self.hover) else { return false };
+        if self.waiting(Tick::TrayLeave) {
+            return false;
+        }
+        let Some(n) = self.index(win) else { return true };
+        let screen = &self.screens[n];
+        let Some((s, r)) = screen.spot(slot, place) else { return true };
+        let Act::Tray(i) = s.act else { return true };
+        !self.st.tray.get(i).is_some_and(|icon| hover.is_for(icon)) || !hover.at(screen.desktop_rect(r))
+    }
+
+    /// 跨过图标与预览之间的空隙时只计时一次，其他控件的提示计时不受影响。
+    fn defer_tray_leave(&mut self) {
+        if self.tray_hover.is_some() && !self.waiting(Tick::TrayLeave) {
+            self.hide_tip();
+            self.cancel(Tick::TrayTip);
+            self.after(Tick::TrayLeave, TRAY_CROSS_MS);
+        }
+    }
+
+    /// 鼠标移入应用自己的预览后，保留图标位置和回调，直到它离开预览。
+    pub fn leave_tray_icon(&mut self) {
+        if self.tray_hover.as_ref().is_some_and(tray::Hover::over_popup) {
+            self.after(Tick::TrayLeave, TRAY_CHECK_MS);
+        } else {
+            self.tray_hover = None;
+        }
+    }
+
+    pub fn stop_tray_hover(&mut self) {
+        if self.tray_hover.take().is_some() {
+            if !self.waiting(Tick::TrayLeave) {
+                self.hide_tip();
+            }
+            self.cancel(Tick::TrayLeave);
+            self.cancel(Tick::TrayTip);
+        }
+    }
+
+    /// 部分应用按自己的延迟弹出预览。只复查一次，避免驻留时持续枚举窗口。
+    pub fn check_tray_tip(&mut self) {
+        if self.shown.tip.is_some() && self.tray_hover.as_ref().is_some_and(tray::Hover::popup_visible) {
+            self.hide_tip();
+        }
     }
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
@@ -347,6 +476,23 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
+        if let Act::Tray(i) = s.act {
+            self.enter_tray_icon(n, i, r);
+        }
+        if let (Act::Tray(i), Some(hover)) = (&s.act, &mut self.tray_hover) {
+            // 送达通知不保证客户端会弹窗。等应用处理完，再按实际可见性决定是否兜底。
+            if !self.st.tray.get(*i).is_some_and(|icon| hover.is_for(icon)) {
+                return;
+            }
+            if hover.open() {
+                self.after(Tick::Tip, TRAY_POPUP_MS);
+                return;
+            }
+            if hover.popup_visible() {
+                return;
+            }
+            self.after(Tick::TrayTip, TRAY_LATE_MS);
+        }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
                 self.close(false);
@@ -356,15 +502,33 @@ impl App {
         }
     }
 
+    fn tray_target(&mut self, n: usize, slot: Slot, x: f32, y: f32) {
+        let screen = &self.screens[n];
+        let Some((source, target)) = &mut self.st.tray_drag else { return };
+        *target = screen.surface(slot).and_then(|s| {
+            s.page.order().into_iter().find_map(|place| {
+                let (spot, r) = screen.spot(slot, place)?;
+                let Act::Tray(i) = spot.act else { return None };
+                let key = &self.st.tray.get(i)?.pin_key;
+                if key == source || !r.inset(-6., -2.).contains(x, y) {
+                    return None;
+                }
+                Some((key.clone(), x >= r.cx()))
+            })
+        });
+        self.dirty |= topic::TRAY;
+    }
+
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window | Grab::Pin(_) | Grab::Arrange { .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Pin(_) | Grab::Tray(_) | Grab::Arrange { .. }) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         self.point(n, Some((x, y)));
+        self.stop_tray_hover();
         self.hide_tip();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
@@ -467,11 +631,26 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
+        let sorted = matches!(grab, Grab::Tray(_));
         win::capture(None);
         match grab {
             Grab::DismissStart(b) if b == button && self.screens[n].dismiss_outside => {
                 self.close(true);
                 return;
+            }
+            Grab::Tray(slot) => {
+                self.tray_target(n, slot, x, y);
+                if let Some((source, Some((target, after)))) = self.st.tray_drag.take().filter(|_| button == Button::Left) {
+                    let keys: Vec<_> = self.st.tray.iter().filter(|t| t.available()).map(|t| t.pin_key.clone()).collect();
+                    self.set(|c| {
+                        if slot == Slot::Bar(Island::Tray) {
+                            reorder_tray(&mut c.bar.tray_pins, &[], &source, &target, after);
+                        } else {
+                            reorder_tray(&mut c.bar.tray_order, &keys, &source, &target, after);
+                        }
+                    });
+                }
+                self.dirty |= topic::TRAY;
             }
             Grab::Pin(id) => {
                 self.drag_pin(n, id, x, y);
@@ -540,6 +719,9 @@ impl App {
         // What was pressed may have taken the bar off this screen.
         if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) {
             self.point(n, Some((x, y)));
+            if sorted {
+                self.hide_tip();
+            }
         }
     }
     /// The button was released where we could not see it.
@@ -565,6 +747,10 @@ impl App {
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
+            }
+            Grab::Tray(_) => {
+                self.st.tray_drag = None;
+                self.dirty |= topic::TRAY;
             }
             Grab::Pin(_) => self.drop_pin(false),
             Grab::Arrange { .. } => self.drop_preview(false),
@@ -720,7 +906,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Start => Some(if self.st.renaming.is_some() { Field::FolderName } else { Field::Search }),
             What::Clips => Some(Field::Clips),
             _ => None,
         }
@@ -866,7 +1052,7 @@ impl App {
         if self.composing() {
             return;
         }
-        if self.st.preview.dragging() || matches!(self.grab, Grab::Pin(_)) {
+        if self.st.preview.dragging() || matches!(self.grab, Grab::Pin(_) | Grab::Tray(_)) {
             if k == VK_ESCAPE {
                 self.let_go();
                 win::capture(None);
@@ -881,6 +1067,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.panel() == Some(&What::Start) && self.st.renaming.is_some() => return self.cancel_rename(),
             VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.folder.is_some() => {
                 self.st.folder = None;
                 self.dirty |= topic::VIEW;
@@ -1069,7 +1256,10 @@ impl App {
                 self.show_focus(None);
             }
         }
-        if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
+        // 即使格子编号没变，移除前一个图标也可能让同一格换了应用。
+        if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) || self.tray_target_changed() {
+            // 面板收起后指针下方可能已经没有可命中的控件，不一定再收到离开事件。
+            self.defer_tray_leave();
             self.hover = None;
         }
         if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {

@@ -13,7 +13,6 @@ use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::RECT;
 
 /// Where an action was started.
 #[derive(Clone, Copy)]
@@ -47,6 +46,16 @@ impl App {
                 }
                 self.set(|c| c.bar.collapsed[n] ^= true);
             }
+            Act::RenameFolder(id) => {
+                let mut name = TextBox::new(self.st.cfg.bar.folder_names.get(&id).map_or("", String::as_str));
+                name.select_all();
+                self.st.renaming = Some(id);
+                self.show_focus(None);
+                self.st.drafts.insert(Field::FolderName, name);
+                self.set_field(Some(Field::FolderName));
+                self.dirty |= topic::VIEW;
+            }
+            Act::CancelRename => self.cancel_rename(),
             Act::Folder(id) => {
                 self.st.folder = if self.st.folder.as_ref() == Some(&id) { None } else { Some(id) };
                 self.dirty |= topic::VIEW;
@@ -596,16 +605,17 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
+        // 键盘也能激活图标，先结束悬停，避免预览与菜单同时占用同一位置。
+        self.stop_tray_hover();
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);
-            let (x, y) = point(at.x, at.y);
-            let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
+            let (x, y) = screen.desktop_pixel(at.x, at.y);
+            let place = screen.desktop_rect(at.from);
             // Some programs open their menu with the left button too.
             if c == tray::Click::Right || (c != tray::Click::Open && self.shown.panel.is_none()) {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
-            if !tray::click(&t, c, x, y, RECT { left, top, right, bottom }) && wins::elevated(tray::owner_pid(&t)) {
+            if !tray::click(&t, c, x, y, place) && wins::elevated(tray::owner_pid(&t)) {
                 self.say(
                     tr("In the background"),
                     match smooth_core::i18n::language_code() {
@@ -636,6 +646,12 @@ impl App {
     }
 
     /// Enter in a field, or the button next to it.
+    pub fn cancel_rename(&mut self) {
+        self.st.renaming = None;
+        self.show_focus(None);
+        self.set_field(Some(Field::Search));
+        self.dirty |= topic::VIEW;
+    }
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
         let clear = |a: &mut App| {
@@ -643,6 +659,19 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::FolderName => {
+                if let Some(id) = self.st.renaming.take() {
+                    let name: String = text.chars().filter(|c| !c.is_control()).take(32).collect();
+                    self.set(|c| {
+                        if name.is_empty() {
+                            c.bar.folder_names.remove(&id);
+                        } else {
+                            c.bar.folder_names.insert(id, name);
+                        }
+                    });
+                    self.cancel_rename();
+                }
+            }
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
