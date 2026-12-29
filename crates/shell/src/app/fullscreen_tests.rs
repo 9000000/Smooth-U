@@ -232,3 +232,84 @@ fn test_native_start(app: &mut App, game: isize, input: isize) -> Result<()> {
     println!("native Start replaced and keyboard returned to the fixture");
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an isolated SMOOTH_HOME and interactive Windows desktop"]
+fn glass_mode_cycles() -> Result<()> {
+    assert!(std::env::var_os("SMOOTH_HOME").is_some() && !util::data_dir().exists());
+    unsafe {
+        RoInitialize(RO_INIT_SINGLETHREADED)?;
+    }
+    let _queue =
+        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+    unsafe {
+        windows::Win32::System::Ole::OleInitialize(None)?;
+    }
+    let mut app = App::new(Run { logon: true, hands_off: true, screens: 1 })?;
+
+    app.restore_backdrop();
+    app.restore_backdrop();
+    let mut live_samples = Vec::new();
+    for step in 0..=20 {
+        let mut captured = false;
+        let mode = if step % 2 == 0 { Glass::Live } else { Glass::Liquid };
+        app.set(|c| c.look.glass = mode);
+        app.shown.panel = Some(Panel { what: What::Settings(Page::Look), monitor: app.screens[0].m.id, from: rect(0., 0., 0., 0.) });
+        app.restyle();
+        let start = Instant::now();
+        while start.elapsed()
+            < Duration::from_millis(if mode == Glass::Live {
+                1200
+            } else if captured {
+                750
+            } else {
+                4000
+            })
+        {
+            unsafe {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            }
+            app.link.awake();
+            while let Ok(m) = app.rx.try_recv() {
+                if let Msg::GlassFrame(frames) = &m {
+                    captured |= frames.iter().any(|f| f.epoch == jobs::glass_epoch() && !f.p.bgra.is_empty());
+                }
+                app.message(m);
+            }
+            if app.waiting(Tick::ReleaseGlass) && start.elapsed() >= Duration::from_millis(900) {
+                app.cancel(Tick::ReleaseGlass);
+                app.tick(Tick::ReleaseGlass);
+            }
+            app.settle();
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        if mode == Glass::Live {
+            assert!(jobs::capture_released());
+            assert!(app.walls.values().all(|w| w.w < app.screens[0].m.w as u32));
+        } else {
+            assert!(captured, "no fresh frame in cycle {step}");
+            assert!(!app.walls.is_empty());
+        }
+        unsafe extern "system" {
+            fn K32GetProcessMemoryInfo(h: isize, data: *mut usize, len: u32) -> i32;
+        }
+        // PROCESS_MEMORY_COUNTERS_EX2 on 64-bit Windows. The two initial DWORDs
+        // occupy one word, followed by eleven SIZE_T counters.
+        let mut data = [0usize; 12];
+        unsafe {
+            assert_ne!(K32GetProcessMemoryInfo(-1, data.as_mut_ptr(), size_of_val(&data) as u32), 0);
+        }
+        if mode == Glass::Live {
+            live_samples.push(data[10] / 1024);
+        }
+        println!("{mode:?} private={} ws={} private_ws={}", data[9] / 1024, data[2] / 1024, data[10] / 1024);
+    }
+    app.leave();
+    // Ignore startup and compare three samples at either end, allowing for heap noise.
+    let sum = |v: &[usize]| v.iter().sum::<usize>();
+    assert!(sum(&live_samples[8..]) <= sum(&live_samples[1..4]) + 3 * 8192, "{live_samples:?}");
+    Ok(())
+}

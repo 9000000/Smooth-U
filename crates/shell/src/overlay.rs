@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Amount, Backdrop, Bitmap, Desktop, Gfx, GlassStyle, Layer};
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Liquid};
 use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -134,9 +134,9 @@ pub enum Slot {
 
 mod behind;
 use behind::Wall;
-use smooth_compose::desktop::{area, frames, pictures};
+
 use smooth_core::color::Haze;
-use smooth_platform::wins;
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -153,15 +153,7 @@ pub struct Overlay {
     touch: Touch,
     style: GlassStyle,
     wall: Option<Wall>,
-    desktop: Option<Desktop>,
-    behind_at: Option<Instant>,
-    economy: bool,
     suspended: bool,
-    frame: u64,
-    taken: u64,
-    moved: Instant,
-    pictured: Instant,
-    stirred: Instant,
     lens: Lens,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
@@ -232,15 +224,7 @@ impl Overlay {
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
             wall: None,
-            desktop: None,
-            behind_at: None,
-            economy: false,
             suspended: false,
-            frame: 0,
-            taken: 0,
-            moved: Instant::now(),
-            pictured: Instant::now(),
-            stirred: Instant::now(),
             lens: Lens::new(gfx)?,
             strip: None,
             strip_at: None,
@@ -291,45 +275,20 @@ impl Overlay {
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
         let liquid = !solid && st.cfg.look.glass == smooth_core::config::Glass::Liquid;
         let fallback = if self.host_blur && st.look.transparency { Backdrop::Live } else { Backdrop::Solid };
+        if liquid || solid || wall.is_none() {
+            self.wall = None;
+        }
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
-            Some(b) => self.paper(b, liquid.then_some(st.pal.haze)).map_or(fallback, Backdrop::Wallpaper),
+            _ if liquid => fallback,
+            Some(b) => self.paper(b, None).map_or(fallback, Backdrop::Wallpaper),
             None => fallback,
         };
-        let divisor = st.cfg.look.glass_resolution.divisor((self.m.w, self.m.h), st.battery.is_some_and(|b| !b.plugged), st.battery.is_some_and(|b| b.saver));
-        let kept = self.desktop.take().filter(|d| liquid && d.lasts() && d.divisor() == divisor);
-        let backdrop = if liquid && matches!(backdrop, Backdrop::Wallpaper(_)) {
-            let wall = if let Backdrop::Wallpaper(b) = &backdrop { Some(b) } else { None };
-            let size = (self.m.w as f32, self.m.h as f32);
-            let (plain, haze) = (st.pal.solid, st.pal.haze);
-            let desktop = match kept {
-                Some(mut d) => d.dress(wall, plain, haze).map(|_| d),
-                None => {
-                    self.stirred = Instant::now();
-                    self.behind_at = Some(self.stirred);
-                    let create = || Desktop::scaled(&self.gfx, self.show, size, wall, plain, haze, divisor);
-                    create().and_then(Desktop::live).or_else(|_| create())
-                }
-            };
-            if let Ok(mut desktop) = desktop {
-                desktop.prepare(self.scale, st.cfg.look.blur);
-                let scene = desktop.scene();
-                self.desktop = Some(desktop);
-                Backdrop::Desktop(scene)
-            } else {
-                backdrop
-            }
-        } else {
-            backdrop
-        };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
-        if self.desktop.is_none() {
-            self.behind_at = None;
-        }
-        self.style.liquid = self.desktop.is_some().then_some(self.scale);
-        let look = &st.cfg.look;
-        let fluid = look.style == smooth_core::config::MotionStyle::Fluid;
-        self.style.amount = Amount { blur: look.blur, bend: look.bend, fringe: look.fringe, flex: if fluid { 1.0 } else { 0.0 } };
+        let l = &st.cfg.look;
+        self.style.flex = if l.style == smooth_core::config::MotionStyle::Fluid { 1. } else { 0. };
+        self.style.wall = wall.filter(|w| liquid && (w.w as i32, w.h as i32) == (self.m.w, self.m.h)).cloned();
+        self.style.liquid = self.style.wall.as_ref().map(|_| Self::optics(l));
         let turned = self.dark.replace(st.pal.dark).is_some_and(|was| was != st.pal.dark);
         let time = if turned { motion.content_in() * 2 } else { Duration::ZERO };
         self.style.fade = time;
@@ -337,11 +296,37 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
+        if !liquid {
+            for (surface, _) in &self.leaving {
+                surface.glass.style(&self.style, &st.pal)?;
+            }
+        }
         self.style.fade = Duration::ZERO;
         self.target = None;
         Ok(())
     }
 
+    fn optics(l: &smooth_core::config::Look) -> Liquid {
+        Liquid {
+            refraction: l.glass_refraction,
+            depth: l.glass_depth,
+            dispersion: l.glass_dispersion,
+            frost: l.glass_frost,
+            light_angle: l.glass_light_angle,
+            light_intensity: l.glass_light_intensity,
+            splay: l.glass_splay,
+            border: l.glass_border,
+        }
+    }
+    pub fn tune(&mut self, l: &smooth_core::config::Look) {
+        if self.style.liquid.is_some() {
+            let params = Self::optics(l);
+            self.style.liquid = Some(params);
+            for s in self.surfaces().chain(self.cargo.iter()) {
+                s.glass.tune(params);
+            }
+        }
+    }
     fn surfaces(&self) -> impl Iterator<Item = &Surface> {
         self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.tip].into_iter().flatten()).chain(self.leaving.iter().map(|l| &l.0))
     }
@@ -383,7 +368,6 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
-        self.economy = !st.look.animations || st.battery.is_some_and(|b| b.saver || !b.plugged);
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -851,7 +835,6 @@ impl Overlay {
         if was == side {
             return;
         }
-        self.moved = Instant::now();
         if side.shows(Island::Pill) {
             let alone = side == Side::Pill;
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
@@ -871,8 +854,7 @@ impl Overlay {
     }
     fn wake(&mut self) {
         self.hide_at = None;
-        self.stir();
-        self.behind_at = self.desktop.is_some().then(Instant::now);
+        crate::jobs::glass_stir();
         win::visible(self.show, true);
         win::raise(self.show);
         win::raise(self.input);
@@ -980,14 +962,6 @@ impl Overlay {
     /// For games: not even the thread at the edge stays.
     pub fn vanish(&mut self, gone: bool) {
         self.suspended = gone;
-        if gone {
-            if let Some(d) = &mut self.desktop {
-                d.rest();
-            }
-            self.behind_at = None;
-        } else {
-            self.stir();
-        }
         win::visible(self.input, !gone);
     }
 
@@ -1029,17 +1003,9 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
-            if let Some(d) = self.desktop.as_mut() {
-                d.rest();
-                self.behind_at = None;
-            }
             win::visible(self.show, false);
         }
         soon(self.hide_at);
-        if self.behind_at.is_some_and(|t| now >= t) || self.uncovered(now) {
-            self.look_behind(now);
-        }
-        soon(self.behind_at);
         next
     }
     pub fn raise(&self) {

@@ -72,6 +72,10 @@ impl App {
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
+                if w == What::Update && self.st.toast.as_ref().is_some_and(|t| t.to == To::Update) {
+                    self.st.finish_toast(0);
+                    self.dirty |= topic::NOTES;
+                }
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
@@ -230,7 +234,7 @@ impl App {
             }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
+                    self.st.finish_toast(0);
                     self.dirty |= topic::NOTES;
                 }
                 if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
@@ -240,10 +244,8 @@ impl App {
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id)).cloned();
                 if let Some(clicked) = note.as_ref().filter(|n| n.is_chrome_click()) {
-                    if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-                        self.st.toast = None;
-                        self.dirty |= topic::NOTES;
-                    }
+                    self.st.finish_toast(id);
+                    self.dirty |= topic::NOTES;
                     self.close(false);
                     self.to.notes(notify::Cmd::ActivateChrome(Box::new(clicked.clone())));
                     return;
@@ -261,6 +263,7 @@ impl App {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
+                self.st.pending_toasts.clear();
                 self.dirty |= topic::NOTES;
             }
             Act::CopyCode => {
@@ -589,9 +592,7 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
-        if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-            self.st.toast = None;
-        }
+        self.st.finish_toast(id);
         self.dirty |= topic::NOTES;
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {

@@ -106,6 +106,9 @@ impl App {
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
+        if self.st.cfg.look.glass == smooth_core::config::Glass::Liquid {
+            crate::jobs::glass_soon();
+        }
         let pos = (sx, sy);
         self.last = pos;
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {

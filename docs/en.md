@@ -1,5 +1,9 @@
 # Smooth U for Windows 11
 
+### 0.6.4
+
+Smooth U skips invalid HID descriptors when refreshing battery levels. Liquid Glass now runs background capture in a separate process that exits when switching to another style. Select **Notifications → For how long → Stay** to keep ordinary notifications visible until opened or dismissed. Update checks can fall back to a signed mirror when GitHub is unavailable.
+
 ### 0.6.3
 
 Enable **Show in the pill** under Notifications and allow Windows notification access. Smooth U hides recognized Windows banners while keeping Notification Center history. Turn the option off or quit to restore Windows banners. Apps that draw their own popups may still show them.
@@ -20,7 +24,7 @@ With the Windows key shortcut enabled, Smooth U checks for native Start over a f
 
 Click the music pill to open the player. The expanded view contains previous, play or pause, next, supported playback modes and per-player volume. NetEase Cloud Music can use its desktop playback controls when Windows has no media session. Open the player to seek within a track. An ambiguous audio session disables the volume slider. Open the mixer to mute individual apps.
 
-Choose Liquid under Appearance to reveal Glass resolution. As of 0.6.2, Auto chooses a resolution based on display size and power status. Manual options range from 16.7% to 33.3% and affect only the backdrop. Choose date format under General, and per-app wheel behavior under Scrolling. Add Device charge under Bar and enable low battery warnings in Notifications. Connected devices must expose battery data. These features build on [basarersek/smooth](https://github.com/basarersek/smooth) and [ShouHe158/Smooth-U](https://github.com/ShouHe158/Smooth-U).
+Choose Liquid under Appearance to tune refraction, depth, dispersion, frost, light angle and intensity, sheen spread and border opacity. The [new renderer](liquid-glass.md) captures local regions at native resolution. Choose date format under General, and per-app wheel behavior under Scrolling. Add Device charge under Bar and enable low battery warnings in Notifications. Connected devices must expose battery data. These features build on [basarersek/smooth](https://github.com/basarersek/smooth) and [ShouHe158/Smooth-U](https://github.com/ShouHe158/Smooth-U).
 
 ### Desktop music in 0.5.2
 

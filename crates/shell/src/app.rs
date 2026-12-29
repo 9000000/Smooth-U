@@ -96,6 +96,7 @@ pub enum Tick {
     Restyle,
     Display,
     LiveBackdrop,
+    ReleaseGlass,
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
@@ -513,6 +514,9 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        if self.st.cfg.look.glass == Glass::Liquid {
+            jobs::set_glass_areas(self.screens.iter().map(|s| (s.m.id, s.regions(now))).collect());
+        }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
@@ -589,7 +593,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().and_then(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -658,7 +662,7 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
+                if self.st.toast.as_ref().and_then(|t| t.until).is_some_and(|d| d <= now) {
                     self.st.toast = None;
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
@@ -784,6 +788,13 @@ impl App {
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
             Tick::LiveBackdrop => self.restore_backdrop(),
+            Tick::ReleaseGlass => {
+                // Let the capture worker exit and DWM commit detached swap chains first.
+                if self.st.cfg.look.glass != Glass::Liquid {
+                    self.gfx.trim();
+                    util::give_back();
+                }
+            }
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -954,7 +965,9 @@ impl App {
         self.after(Tick::Windows, 40);
     }
     fn stir(&mut self) {
-        self.screens.iter_mut().for_each(|s| s.stir());
+        if self.st.cfg.look.glass == Glass::Liquid {
+            jobs::glass_stir();
+        }
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
@@ -1314,6 +1327,17 @@ impl App {
                     self.agents(now);
                 }
             }
+            Msg::GlassFrame(frames) => {
+                jobs::glass_frame_done();
+                for f in frames {
+                    if self.st.cfg.look.glass != Glass::Liquid || f.epoch != jobs::glass_epoch() {
+                        continue;
+                    }
+                    if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == f.screen) {
+                        s.patch(f.at, f.p.bgra);
+                    }
+                }
+            }
             Msg::Wallpaper(generation, ..) if generation != self.wall_generation => {}
             Msg::Wallpaper(_, small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
@@ -1366,14 +1390,12 @@ impl App {
             reduced: !sys.animations,
         };
         let palette = match cfg.look.glass {
-            Glass::Liquid => Palette::liquid,
             _ if self.st.solid() => Palette::plain,
             _ => Palette::new,
         };
         let liquid = cfg.look.glass == Glass::Liquid;
         let tint = if liquid { cfg.look.tint } else { cfg.look.tint.max(smooth_core::color::FULL) };
         self.st.pal = palette(dark, accent, tint);
-        self.st.other = (liquid && self.st.pal.haze.turns.is_some()).then(|| Palette::liquid(!dark, accent, tint));
     }
     pub fn restyle(&mut self) {
         let solid = self.st.solid();
@@ -1381,6 +1403,12 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| self.st.needs_wall(s.host_blur));
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        let live = self.st.cfg.look.glass == Glass::Liquid && !solid;
+        if !live {
+            smooth_compose::liquid_gpu::LiquidGpu::release();
+        }
+        jobs::set_glass_target(&self.link, live, self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect(), self.screens.iter().flat_map(|s| [s.show, s.input]).collect());
+        jobs::glass_from_scratch();
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&mut self) {
@@ -1790,11 +1818,11 @@ impl App {
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
-        let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
+        let secs = Duration::from_secs(if st.cfg.alerts.seconds == 0 { 6 } else { st.cfg.alerts.seconds.into() });
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until.is_none_or(|d| d > now)) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1835,11 +1863,7 @@ impl App {
             self.st.battery = b;
             self.dirty |= topic::POWER;
         }
-        let changed = power_source_changed(before, b);
-        if changed && self.st.cfg.look.glass == Glass::Liquid && self.st.cfg.look.glass_resolution == smooth_core::config::GlassResolution::Auto {
-            self.later(Tick::Restyle, 150);
-        }
-        changed
+        power_source_changed(before, b)
     }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
@@ -2220,7 +2244,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -2231,16 +2254,19 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { source, note: n, until: Instant::now() + secs, to: To::Sender });
+            self.st.push_toast(n, source);
             self.dirty |= topic::NOTES;
         }
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
+        self.say_toast(title, body);
+    }
+    fn say_toast(&mut self, title: &str, body: &str) -> &mut Toast {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
-        self.st.toast = Some(Toast { source: None, note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
+        self.st.push_toast(n, None)
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
@@ -2373,10 +2399,8 @@ impl App {
             return;
         }
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-        self.say(&a.title, &body);
-        if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
-        }
+        let t = self.say_toast(&a.title, &body);
+        (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
     }
     // New versions.
 
@@ -2411,10 +2435,10 @@ impl App {
     }
     /// A word about a version; a click on it shows more.
     fn say_update(&mut self, title: &str, body: &str) {
-        self.say(title, body);
-        if let Some(t) = &mut self.st.toast {
-            t.to = To::Update;
-            t.until += Duration::from_secs(6);
+        let t = self.say_toast(title, body);
+        t.to = To::Update;
+        if let Some(d) = &mut t.until {
+            *d += Duration::from_secs(6);
         }
     }
     pub fn look_for_update(&mut self) {
@@ -2433,10 +2457,10 @@ impl App {
         u.stage = Stage::Rest;
         match a {
             Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
-            Answer::Nothing => u.looked = Some(util::local_now()),
+
             Answer::Silence => {
                 if asked {
-                    u.stage = Stage::Failed(tr("GitHub does not answer").into());
+                    u.stage = Stage::Failed(crate::update::unavailable().into());
                 }
                 self.later(Tick::Update, 30 * 60_000);
             }
@@ -2484,16 +2508,20 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        // Lens-only edits don't affect fonts, layout or the palette. Coalesce
-        // the expensive rebuild until the knob stops moving. Paint the
-        // settings slider immediately without repainting every island.
-        was.look.blur = now.look.blur;
-        was.look.fringe = now.look.fringe;
-        was.look.bend = now.look.bend;
-        was.look.glass_resolution = now.look.glass_resolution;
+        // Optical controls only change shader constants. Keep the capture and swap chains.
+        was.look.glass_refraction = now.look.glass_refraction;
+        was.look.glass_depth = now.look.glass_depth;
+        was.look.glass_dispersion = now.look.glass_dispersion;
+        was.look.glass_frost = now.look.glass_frost;
+        was.look.glass_light_angle = now.look.glass_light_angle;
+        was.look.glass_light_intensity = now.look.glass_light_intensity;
+        was.look.glass_splay = now.look.glass_splay;
+        was.look.glass_border = now.look.glass_border;
         if was == now {
             self.dirty |= topic::VIEW;
-            self.later(Tick::Restyle, 70);
+            for screen in &mut self.screens {
+                screen.tune(&now.look);
+            }
             return;
         }
         if was.scroll != now.scroll {
@@ -2508,6 +2536,11 @@ impl App {
             }
             self.look();
             if was.look.glass != now.look.glass {
+                // Never feed a full-resolution liquid capture to the wallpaper brush.
+                self.walls.clear();
+                if was.look.glass == Glass::Liquid {
+                    self.later(Tick::ReleaseGlass, 900);
+                }
                 wins::FOLLOW.store(now.bar.hide == Hide::Covered || now.look.glass == Glass::Liquid, Relaxed);
                 self.wallpaper();
             }
@@ -2541,7 +2574,21 @@ impl App {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
         }
+        if was.alerts.seconds != now.alerts.seconds {
+            if now.alerts.seconds != 0 {
+                self.st.pending_toasts.clear();
+            }
+            if let Some(t) = &mut self.st.toast {
+                t.until = (now.alerts.seconds != 0).then(|| Instant::now() + Duration::from_secs(now.alerts.seconds.into()));
+            }
+            self.dirty |= topic::NOTES;
+        }
         if !now.alerts.in_pill {
+            if was.alerts.in_pill {
+                self.st.toast = None;
+                self.st.pending_toasts.clear();
+                self.dirty |= topic::NOTES;
+            }
             wins::restore_banner();
         }
         if now.reads_notifications() != self.to.notes.is_some() {
@@ -2608,6 +2655,8 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        jobs::stop_glass();
+        smooth_compose::liquid_gpu::LiquidGpu::close();
         self.screen_time();
         self.save();
         wins::restore_banner();

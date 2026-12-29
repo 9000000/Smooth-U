@@ -274,7 +274,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn performance_notice(&mut self) {
-        let text = tr("Liquid glass may stutter. Lower the glass resolution or switch to Live.");
+        let text = tr("Liquid glass uses more GPU resources and memory. If motion stutters, switch to Live.");
         let w = self.a.w - 64.0;
         let h = self.ui.p.shared().measure(text, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 30.).inset(0., 3.);
@@ -376,10 +376,14 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             if liquid {
-                l.pick(tr("Glass resolution"),tr("Lower for smoother motion"), picks!(cfg.look.glass_resolution, look.glass_resolution; tr("Auto") => GlassResolution::Auto, "33.3%" => GlassResolution::Original, "25%" => GlassResolution::Balanced, "20%" => GlassResolution::Fast, "16.7%" => GlassResolution::Economy));
-                l.knob(tr("Blur"), tr("How soft things look behind the text"), Knob::Blur);
-                l.knob(tr("Edge"), tr("How strongly the edge bends what is behind it"), Knob::Bend);
-                l.knob(tr("Colour fringe"), tr("The thin rainbow at the edge"), Knob::Fringe);
+                l.knob(tr("Refraction"), "", Knob::Bend);
+                l.knob(tr("Lens depth"), "", Knob::Depth);
+                l.knob(tr("Dispersion"), "", Knob::Fringe);
+                l.knob(tr("Frost"), "", Knob::Blur);
+                l.knob(tr("Light angle"), "", Knob::Angle);
+                l.knob(tr("Specular intensity"), "", Knob::Intensity);
+                l.knob(tr("Sheen spread"), "", Knob::Splay);
+                l.knob(tr("Border opacity"), "", Knob::Border);
             }
             shadow_controls(l);
             l.section(tr("Colour and typeface"));
@@ -516,7 +520,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
-            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20, tr("Stay") => 0));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
@@ -665,6 +669,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(crate::update::sources());
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -680,7 +685,7 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.toggle(tr("Look for new versions"), crate::update::sources(), cfg.general.updates, |c| c.general.updates ^= true);
             l.sponsorship();
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
