@@ -313,7 +313,7 @@ if errorlevel 1 (
 )
 
 set "BUILT_VER="
-for /f "usebackq delims=" %%i in (`"target\release\smooth.exe" --version`) do set "BUILT_VER=%%i"
+for /f "usebackq delims=" %%i in (`%PS_EXE% -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "$psi=New-Object System.Diagnostics.ProcessStartInfo((Resolve-Path 'target\release\smooth.exe').Path,'--version'); $psi.RedirectStandardOutput=$true; $psi.UseShellExecute=$false; $p=[Diagnostics.Process]::Start($psi); $o=$p.StandardOutput.ReadToEnd().Trim(); $p.WaitForExit(); Write-Output $o" ^<nul`) do set "BUILT_VER=%%i"
 if not "%BUILT_VER%"=="Smooth U %NEW_VER%" (
     echo [LOI] Version file build khong khop! Nhan duoc: "%BUILT_VER%", mong doi: "Smooth U %NEW_VER%".
     goto :fail
