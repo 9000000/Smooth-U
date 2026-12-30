@@ -45,8 +45,17 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = if show_tray_in_quick(st) { tray(st).len().div_ceil(TRAY_COLS) as f32 } else { 0.0 };
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            let show_tray = show_tray_in_quick(st);
+            let n = if show_tray { tray(st).len().div_ceil(TRAY_COLS) as f32 } else { 0.0 };
+            let lang = show_tray && crate::tray::has_language_in_tray(st);
+            let tray_h = if n > 0.0 {
+                28.0 + n * 42.0 + if lang { 42.0 } else { 0.0 } + 8.0
+            } else if lang {
+                42.0
+            } else {
+                0.0
+            };
+            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + tray_h + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -207,6 +216,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     if show_tray_in_quick(st) {
         let icons = tray(st);
+        let lang = crate::tray::has_language_in_tray(st);
         if !icons.is_empty() {
             let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
             let label = tr("Pin icons");
@@ -218,6 +228,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
                     crate::tray::icon(ui, *i, r.center(38.0, 38.0), false);
                 }
             }
+            if lang {
+                a.cut_top(6.0);
+                crate::tray::draw_language_row(ui, a.cut_top(34.0));
+                a.cut_top(2.0);
+            }
+            a.cut_top(8.0);
+        } else if lang {
+            crate::tray::draw_language_row(ui, a.cut_top(34.0));
             a.cut_top(8.0);
         }
     }

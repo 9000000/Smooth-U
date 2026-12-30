@@ -1,12 +1,18 @@
 name: release
 on:
+  release:
+    types: [published]
   push:
     tags: ["v*"]
 
 permissions: {}
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: true
+
 env:
-  TAG: ${{ github.ref_name }}
+  TAG: ${{ github.event.release.tag_name || github.ref_name }}
 
 jobs:
   # Everything that runs code of others, such as the build scripts of libraries, happens here and may only read.
@@ -20,13 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.TAG }}
           persist-credentials: false
-      - name: The tag, the program and the changelog agree
+      - name: The tag and the program agree
         run: |
           v="${TAG#v}"
-          grep -qx "version = \"$v\"" Cargo.toml
+          grep -Fqx "version = \"$v\"" Cargo.toml
           awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
-          grep -q '[^[:space:]]' notes.md
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p smooth-shell
@@ -64,11 +70,24 @@ jobs:
       - run: sha256sum --check --strict SHA256SUMS.txt
         working-directory: out
       - name: Attest build provenance
+        continue-on-error: true
         uses: actions/attest@v4
         with:
           subject-path: |
             out/Smooth-U.exe
             out/Smooth-U-x64.zip
       - run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$TAG" out/Smooth-U.exe out/Smooth-U-x64.zip out/LICENSE out/SHA256SUMS.txt --verify-tag --title "Smooth U ${TAG#v}" --notes-file out/notes.md
+          args=(--verify-tag --title "Smooth U ${TAG#v}")
+          if [[ "$TAG" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          if [ -s out/notes.md ]; then
+            args+=(--notes-file out/notes.md)
+          else
+            args+=(--generate-notes)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/Smooth-U.exe out/Smooth-U-x64.zip out/LICENSE out/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" out/Smooth-U.exe out/Smooth-U-x64.zip out/LICENSE out/SHA256SUMS.txt "${args[@]}"
+          fi

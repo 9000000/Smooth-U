@@ -198,6 +198,7 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
+    ChooseStartIcon,
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
@@ -350,7 +351,7 @@ pub enum Stage {
 impl Update {
     /// A version newer than this one.
     pub fn newer(&self) -> Option<&Release> {
-        self.release.as_ref().filter(|r| r.version > Version::own())
+        self.release.as_ref().filter(|r| Version::is_newer(r.version))
     }
     pub fn busy(&self) -> bool {
         matches!(self.stage, Stage::Fetching(_) | Stage::Ready)
@@ -607,6 +608,7 @@ impl State {
         use smooth_core::config::DateStyle;
         match style {
             DateStyle::Weekday => smooth_core::i18n::short_date(day),
+            DateStyle::WeekdayDayMonth => smooth_core::i18n::short_date_month(day),
             DateStyle::DayMonth => day.day_first(),
             DateStyle::MonthDay => day.month_first(),
         }
@@ -621,6 +623,21 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    pub fn clock_now(&self) -> String {
+        if self.cfg.general.clock_seconds {
+            smooth_core::date::clock_seconds(self.now, self.h24())
+        } else {
+            self.clock(minutes(self.now))
+        }
+    }
+    pub fn clock_sample(&self) -> String {
+        let h24 = self.h24();
+        if self.cfg.general.clock_seconds {
+            smooth_core::date::clock_seconds(if h24 { 20 * 3600 + 48 * 60 + 48 } else { 12 * 3600 + 48 * 60 + 48 }, h24)
+        } else {
+            self.clock(if h24 { 20 * 60 } else { 12 * 60 })
+        }
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())

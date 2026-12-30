@@ -356,9 +356,16 @@ fn rows(l: &mut List, p: Page) {
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
+            l.toggle(tr("Show seconds"), "", cfg.general.clock_seconds, |c| c.general.clock_seconds ^= true);
             let example = st.date(Date::of(st.now), DateStyle::Weekday);
-            l.pick(tr("Date"), "", picks!(cfg.general.date, general.date; &example => DateStyle::Weekday, "DD/MM/YY" => DateStyle::DayMonth, "MM/DD/YY" => DateStyle::MonthDay));
+            let example_month = st.date(Date::of(st.now), DateStyle::WeekdayDayMonth);
+            l.pick(
+                tr("Date"),
+                "",
+                picks!(cfg.general.date, general.date; &example => DateStyle::Weekday, &example_month => DateStyle::WeekdayDayMonth, "DD/MM/YY" => DateStyle::DayMonth, "MM/DD/YY" => DateStyle::MonthDay),
+            );
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.toggle(tr("Lunar calendar"), "", cfg.general.lunar_calendar, |c| c.general.lunar_calendar ^= true);
             l.section("Windows");
             use crate::install::Startup;
             let options = [(tr("No startup"), Startup::Off), (tr("Standard startup"), Startup::Normal), (tr("Fast startup"), Startup::Fast)];
@@ -421,7 +428,11 @@ fn rows(l: &mut List, p: Page) {
                 q.cut_right(12.0);
                 l.ui.slider(q.cut_right(slider).center(slider, 28.0), percent as f32 / 100.0, None, tr("Horizontal position"), Slide::Position(selected, cfg.bar.positions.clone()));
             }
-            l.toggle(tr("Show input language"), tr("Click the language beside the clock to switch keyboards"), cfg.bar.input_language, |c| c.bar.input_language ^= true);
+            l.pick(
+                tr("Input language"),
+                tr("Where to show the keyboard switcher"),
+                picks!(cfg.bar.input_language, bar.input_language; tr("Hidden tray") => InputLanguage::Tray, tr("On the bar") => InputLanguage::Bar, tr("Off") => InputLanguage::Off),
+            );
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.px_slider(tr("Bar size"), cfg.bar.height, Bar::HEIGHT_MIN, Bar::HEIGHT_MAX, Slide::BarHeight(cfg.bar.height, cfg.bar.icon_size));
@@ -508,6 +519,15 @@ fn rows(l: &mut List, p: Page) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section(tr("Apps"));
+            l.pick(
+                tr("Start icon"),
+                "",
+                picks!(cfg.bar.start_icon, bar.start_icon; "Smooth U" => StartIcon::Smooth, "Windows 11" => StartIcon::Win11, "Windows 10" => StartIcon::Win10, tr("Custom") => StartIcon::Custom),
+            );
+            if cfg.bar.start_icon == StartIcon::Custom {
+                let sub = if cfg.bar.start_icon_path.is_empty() { tr("No image chosen").to_string() } else { smooth_platform::util::file_stem(&cfg.bar.start_icon_path) };
+                l.button(tr("Start icon"), &sub, tr("Choose"), Act::ChooseStartIcon);
+            }
             l.pick(
                 tr("Open app buttons"),
                 tr("Expand running apps on the bar"),
@@ -709,7 +729,7 @@ fn rows(l: &mut List, p: Page) {
         Page::About => {
             l.section(smooth_core::APP);
             let u = &st.update;
-            let title = format!("{} {}", tr("Version"), Version::own());
+            let title = format!("{} {}", tr("Version"), Version::own_label());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),

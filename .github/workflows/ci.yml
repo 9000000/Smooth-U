@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [smooth-u]
+    branches: [smooth-u, tet]
   pull_request:
 
 permissions:

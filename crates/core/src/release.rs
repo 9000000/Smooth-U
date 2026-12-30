@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "Walifun/Smooth-U";
+pub const REPO: &str = "9000000/Smooth-U";
 /// The file of a release that is the program.
 const FILE: &str = "Smooth-U.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -19,9 +19,21 @@ impl Version {
         let v = Version(n.next()??, n.next()??, n.next()??);
         n.next().is_none().then_some(v)
     }
-    /// The one that is running.
+    /// The numeric version that is running (ignoring any `-pre` suffix).
     pub fn own() -> Version {
-        Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+        Version::parse(env!("CARGO_PKG_VERSION").split('-').next().unwrap_or("")).unwrap_or_default()
+    }
+    /// The full version label of the running build, including any `-pre` suffix.
+    pub fn own_label() -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+    /// Whether a stable release `v` is newer than the currently running build.
+    pub fn is_newer(v: Version) -> bool {
+        Self::is_newer_than(v, env!("CARGO_PKG_VERSION"))
+    }
+    fn is_newer_than(release: Version, running: &str) -> bool {
+        let own = Version::parse(running.split('-').next().unwrap_or("")).unwrap_or_default();
+        release > own || (release == own && running.contains('-'))
     }
 }
 impl fmt::Display for Version {
@@ -155,12 +167,12 @@ mod tests {
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/Walifun/Smooth-U/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/9000000/Smooth-U/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": "Smooth-U.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/Walifun/Smooth-U/releases/assets/1",
-                "browser_download_url": "https://github.com/Walifun/Smooth-U/releases/download/v0.3.0/Smooth-U.exe",
+                "url": "https://api.github.com/repos/9000000/Smooth-U/releases/assets/1",
+                "browser_download_url": "https://github.com/9000000/Smooth-U/releases/download/v0.3.0/Smooth-U.exe",
             }],
         });
         change(&mut v);
@@ -175,7 +187,12 @@ mod tests {
         for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
             assert_eq!(v(bad), None, "{bad}");
         }
-        assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
+        assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION").split('-').next().unwrap());
+        assert!(Version::is_newer_than(Version(0, 6, 4), "0.6.3"));
+        assert!(!Version::is_newer_than(Version(0, 6, 4), "0.6.4"));
+        assert!(Version::is_newer_than(Version(0, 6, 4), "0.6.4-beta.1"));
+        assert!(!Version::is_newer_than(Version(0, 6, 3), "0.6.4-beta.1"));
+        assert!(Version::is_newer_than(Version(0, 6, 5), "0.6.4-beta.1"));
     }
     #[test]
     fn a_release() {
@@ -187,13 +204,23 @@ mod tests {
     /// Whatever cannot be checked, or comes from somewhere else, is not offered.
     #[test]
     fn not_a_release() {
+        assert_eq!(answer(|v| v["draft"] = true.into()), None);
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
         assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth-arm64.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/Walifun/Smooth-U-shell/releases/download/v0.3.0/Smooth-U.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/Walifun/Smooth-U/releases/download/v0.3.0/Smooth-U.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/9000000/Smooth-U-shell/releases/download/v0.3.0/Smooth-U.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/9000000/Smooth-U/releases/download/v0.3.0/Smooth-U.exe".into()), None);
+        // Releases from upstream or any other repository are strictly rejected.
+        assert_eq!(
+            answer(|v| {
+                v["html_url"] = "https://github.com/Walifun/Smooth-U/releases/tag/v0.3.0".into();
+                v["assets"][0]["url"] = "https://api.github.com/repos/Walifun/Smooth-U/releases/assets/1".into();
+                v["assets"][0]["browser_download_url"] = "https://github.com/Walifun/Smooth-U/releases/download/v0.3.0/Smooth-U.exe".into();
+            }),
+            None
+        );
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]

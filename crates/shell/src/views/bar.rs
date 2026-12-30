@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, InputLanguage, Island, StartIcon};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{chinese, plural, span, tr};
@@ -14,7 +14,7 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
-const START: &str = "start:";
+pub const START: &str = "start:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -331,7 +331,8 @@ pub fn compact(ui: &mut Ui) {
 }
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let part = crate::tray::partition(st, ctx);
-    if part.bar.is_empty() && !part.chevron {
+    let chevron = crate::tray::show_chevron(st, ctx);
+    if part.bar.is_empty() && !chevron {
         return;
     }
     let (c, s) = (f.c, f.s);
@@ -344,7 +345,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     });
     let unpin_hover = drag.is_some_and(|d| d.origin == crate::tray::Origin::Bar && d.target == Some(crate::tray::Target::Overflow));
     f.gap(5.0);
-    if part.chevron {
+    if chevron {
         let glyph = match (st.cfg.bar.edge, open) {
             (Edge::Bottom, false) | (Edge::Top, true) => g::UP,
             (Edge::Bottom, true) | (Edge::Top, false) => g::DOWN,
@@ -460,7 +461,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
                     }
                 });
             }
-            if if mini { small.language } else { st.cfg.bar.input_language } {
+            if if mini { small.language } else { st.cfg.bar.input_language == InputLanguage::Bar } {
                 let input = &st.input;
                 let detail = &input.active.label;
                 let options = || Act::Url("ms-settings:regionlanguage".into());
@@ -493,7 +494,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
             }
             if !mini || small.date || small.time || f.x <= 6.0 * s {
                 let time = !mini || small.time || !small.date;
-                let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+                let now = smooth_core::i18n::long_date(day) + ", " + &st.clock_now();
                 chunk(f, tr("Clock"), now, Act::Toggle(What::Clock), &mut |f| {
                     if !mini || small.date {
                         f.text(&st.date(day, st.cfg.general.date), 13.0, 400, c.dim);
@@ -502,7 +503,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
                         }
                     }
                     if time {
-                        f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+                        f.sized(&st.clock_now(), &st.clock_sample(), 13.5, 600, c.text);
                     }
                 });
             }
@@ -663,7 +664,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     f.add_raw(slot, |ui, r| {
         let a = r.center(start_box.0, start_box.1);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+        let draw = match st.cfg.bar.start_icon {
+            StartIcon::Custom if !st.cfg.bar.start_icon_path.is_empty() => match ui.st.icon(&st.cfg.bar.start_icon_path) {
+                Some(b) => Drawn::Icon(b, 1.0),
+                None => Drawn::Mark(StartIcon::Smooth),
+            },
+            style => Drawn::Mark(style),
+        };
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, magnify: true });
         let spot = ui.spot(a, tr("Start"), 11.0 * s, Act::Toggle(What::Start));
         spot.alt = Act::Open(What::Menu(Menu::Power));
         spot.pic = Some(START.into());

@@ -215,11 +215,21 @@ mod tests {
         let chevron_only = islands(&st, &sh, &mut ctx, None);
         let tray_rect = chevron_only.iter().find(|(i, _)| *i == Island::Tray).map(|(_, r)| *r);
         assert!(tray_rect.is_some_and(|r| r.w > 24.0 && r.w < 50.0));
-        // Enabling show_all puts all 3 icons on the bar and hides the chevron.
+        // Enabling show_all puts all 3 icons on the bar (chevron remains while keyboard switcher lives in hidden tray).
         st.cfg.bar.set_tray_show_all(true);
         let all_shown = islands(&st, &sh, &mut ctx, None);
         let all_rect = all_shown.iter().find(|(i, _)| *i == Island::Tray).map(|(_, r)| *r).unwrap();
         assert!(all_rect.w > tray_rect.unwrap().w + 50.0);
+
+        // Moving input language to Bar or Off hides the chevron when no icons overflow.
+        st.cfg.bar.input_language = smooth_core::config::InputLanguage::Off;
+        let no_chevron_w = islands(&st, &sh, &mut ctx, None).into_iter().find(|(i, _)| *i == Island::Tray).unwrap().1.w;
+        assert!(no_chevron_w < all_rect.w - 16.0);
+        st.tray.clear();
+        assert!(!islands(&st, &sh, &mut ctx, None).iter().any(|(i, _)| *i == Island::Tray));
+        // Switching back to Tray brings the chevron back even with zero tray icons.
+        st.cfg.bar.input_language = smooth_core::config::InputLanguage::Tray;
+        assert!(islands(&st, &sh, &mut ctx, None).iter().any(|(i, r)| *i == Island::Tray && r.w > 24.0));
     }
 
     #[test]

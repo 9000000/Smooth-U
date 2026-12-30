@@ -56,12 +56,12 @@ pub fn draw(ui: &mut Ui) {
     head.cut_right(34.0);
     mark(ui, head.cut_left(40.0).center(38.0, 38.0));
     head.cut_left(14.0);
-    let own = Version::own();
+    let own = Version::own_label();
     let newer = u.newer().is_some();
-    let shown = u.release.as_ref().map_or(own, |r| r.version);
+    let shown = u.release.as_ref().map_or_else(|| own.to_string(), |r| r.version.to_string());
     ui.text(&format!("{} {shown}", smooth_core::APP), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
     let sub = match (&u.stage, newer) {
-        (_, true) => tr("You have {}").replace("{}", &own.to_string()),
+        (_, true) => tr("You have {}").replace("{}", own),
         (Stage::Looking, _) => tr("Looking for a new version…").into(),
         _ => tr("This is the newest version").into(),
     };

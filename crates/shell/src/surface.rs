@@ -5,7 +5,7 @@ use crate::ui::{draw_sprite, Ctx, Drawn, Out, Rows, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::orb::Turn;
-use smooth_compose::parts::{glide, soft_edges, Blob, Caret, Frame, Glow, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Blob, Caret, Frame, Glow, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Orb, Pane, Preview, Shape};
 use smooth_core::color::{Color, Palette};
@@ -30,7 +30,6 @@ pub struct Cx<'a> {
     pub motion: Motion,
     pub ctx: Ctx,
     pub scale: f32,
-    pub lens: &'a Lens,
     pub win: isize,
 }
 
@@ -338,6 +337,8 @@ pub struct Page {
     mixed: Option<Instant>,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
+    /// The single icon currently magnified under the pointer.
+    magnified: Option<String>,
     pub out: Out,
 }
 
@@ -373,6 +374,7 @@ impl Page {
             turned: false,
             mixed: None,
             held: None,
+            magnified: None,
             out: Out::default(),
         })
     }
@@ -647,18 +649,25 @@ impl Page {
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
                     if fresh || changed {
-                        // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        // It stands on the edge of the screen; the Smooth mark turns around its middle.
+                        let rotates = matches!(s.draw, Drawn::Mark(smooth_core::config::StartIcon::Smooth));
+                        let ground = if rotates { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                    }
-                    if fresh || live.sprite.magnify != s.magnify {
-                        if s.magnify && cx.st.cfg.bar.magnify {
-                            cx.lens.attach(&holder.cast()?, 92.0 * views::bar::scale(cx.st) * k, GROWTH)?;
-                        } else {
-                            holder.StopAnimation(h!("Scale"))?;
-                            holder.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 })?;
+                        if !rotates {
+                            l.visual.StopAnimation(h!("RotationAngleInDegrees"))?;
+                            l.visual.SetRotationAngleInDegrees(0.0)?;
                         }
+                    }
+                    if !s.magnify || !cx.st.cfg.bar.magnify {
+                        if self.magnified.as_deref() == Some(&s.key) {
+                            self.magnified = None;
+                        }
+                        holder.StopAnimation(h!("Scale"))?;
+                        holder.SetScale(Vector3 { X: 1.0, Y: 1.0, Z: 1.0 })?;
+                    } else if fresh {
+                        let factor = if self.magnified.as_deref() == Some(&s.key) { GROWTH } else { 1.0 };
+                        holder.SetScale(Vector3 { X: factor, Y: factor, Z: 1.0 })?;
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
@@ -684,6 +693,9 @@ impl Page {
             };
             fade(&v, None, 0.0, out, Duration::ZERO)?;
             self.gone.push((self.above.clone(), v, Instant::now() + out));
+        }
+        if self.magnified.as_deref().is_some_and(|k| !self.sprites.contains_key(k)) {
+            self.magnified = None;
         }
         self.out.sprites = list;
         Ok(())
@@ -732,12 +744,14 @@ impl Page {
         }
         Ok(())
     }
-    /// The mark lies on its side while Start is open.
+    /// The Smooth mark lies on its side while Start is open.
     pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
+        let target = self.sprites.values().find(|l| matches!(l.sprite.draw, Drawn::Mark(smooth_core::config::StartIcon::Smooth))).and_then(|l| l.pic.as_ref());
+        let on = on && target.is_some();
         if std::mem::replace(&mut self.turned, on) == on {
             return Ok(());
         }
-        match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
+        match target {
             Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
             None => Ok(()),
         }
@@ -868,6 +882,26 @@ impl Page {
         }
         if let Some(b) = self.body.as_ref().filter(|_| !done[1]) {
             b.hover.hide(time)?;
+        }
+        // Magnify only the single icon currently under the pointer, leaving neighbours untouched.
+        let next = if cx.st.cfg.bar.magnify {
+            p.and_then(|p| self.spot(p)).and_then(|s| s.pic.as_deref()).filter(|key| self.sprites.get(*key).is_some_and(|l| l.sprite.magnify)).map(str::to_owned)
+        } else {
+            None
+        };
+        if next != self.magnified {
+            let prev = std::mem::replace(&mut self.magnified, next);
+            // Magnification has its own switch. Keep all other effects in reduced-motion mode.
+            let spring = Motion { reduced: false, ..cx.motion }.follow();
+            if let Some((holder, _)) = prev.as_deref().and_then(|key| self.sprites.get(key)).and_then(|l| l.pic.as_ref()) {
+                scale(holder, None, 1.0, spring, Duration::ZERO)?;
+            }
+            if let Some((holder, _)) = self.magnified.as_deref().and_then(|key| self.sprites.get(key)).and_then(|l| l.pic.as_ref()) {
+                let kids = self.above.Children()?;
+                let _ = kids.Remove(holder);
+                kids.InsertAtTop(holder)?;
+                scale(holder, None, GROWTH, spring, Duration::ZERO)?;
+            }
         }
         Ok(())
     }

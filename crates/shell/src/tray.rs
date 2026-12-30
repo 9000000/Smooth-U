@@ -6,7 +6,7 @@ use crate::ui::*;
 use crate::views::topic;
 use smooth_compose::painter::Shared;
 use smooth_compose::Bitmap;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, InputLanguage, Island};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{partition_tray, TrayPartition};
 use smooth_core::{rect, Rect};
@@ -16,6 +16,9 @@ const COLS: usize = 5;
 const TILE: f32 = 40.0;
 const PAD: f32 = 8.0;
 const DROP_H: f32 = 56.0;
+const LANG_ROW: f32 = 34.0;
+const LANG_GAP: f32 = 9.0;
+const LANG_MIN_W: f32 = 168.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -79,20 +82,47 @@ pub fn icon(ui: &mut Ui, i: usize, q: Rect, draggable: bool) {
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(icon, icon));
 }
 
+pub fn has_language_in_tray(st: &State) -> bool {
+    st.cfg.bar.input_language == InputLanguage::Tray
+}
+
+pub fn has_overflow_content(st: &State, ctx: Ctx) -> bool {
+    !partition(st, ctx).overflow.is_empty() || has_language_in_tray(st)
+}
+
+pub fn show_chevron(st: &State, ctx: Ctx) -> bool {
+    partition(st, ctx).chevron || has_language_in_tray(st)
+}
+
+fn lang_min_width(st: &State, sh: &Shared) -> f32 {
+    let text = if st.input.active.badge.is_empty() { tr("Input language") } else { st.input.active.badge.as_str() };
+    let text_w = sh.measure(text, 12.5, 600, None).0.ceil();
+    let mode_w = if st.input.mode.is_some() { 40.0 } else { 0.0 };
+    (text_w + 68.0 + mode_w + PAD * 2.0).max(LANG_MIN_W)
+}
+
 pub fn flyout_size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let overflow = partition(st, ctx).overflow;
+    let dragging = st.tray_drag.as_ref().is_some_and(|d| d.origin == Origin::Bar);
+    let lang = has_language_in_tray(st);
+    let lang_w = if lang { lang_min_width(st, sh) } else { 0.0 };
     if overflow.is_empty() {
-        if st.tray_drag.as_ref().is_some_and(|d| d.origin == Origin::Bar) {
-            let w = (sh.measure(tr("Drop here to hide"), 12.5, 600, None).0.ceil() + 36.0).max(148.0);
-            return (w, DROP_H);
+        if dragging {
+            let w = (sh.measure(tr("Drop here to hide"), 12.5, 600, None).0.ceil() + 36.0).max(148.0).max(lang_w);
+            let h = if lang { DROP_H + LANG_GAP + LANG_ROW } else { DROP_H };
+            return (w, h);
+        }
+        if lang {
+            return (lang_w, LANG_ROW + PAD * 2.0);
         }
         return (TILE + PAD * 2.0, TILE + PAD * 2.0);
     }
     let cols = overflow.len().clamp(1, COLS);
     let rows = overflow.len().div_ceil(cols);
-    let w = cols as f32 * TILE + PAD * 2.0;
-    let max_h = (ctx.h - (crate::layout::strip(st) + 32.0)).max(TILE + PAD * 2.0);
-    let h = (rows as f32 * TILE + PAD * 2.0).min(max_h);
+    let w = (cols as f32 * TILE + PAD * 2.0).max(lang_w);
+    let footer = if lang { LANG_GAP + LANG_ROW } else { 0.0 };
+    let max_h = (ctx.h - (crate::layout::strip(st) + 32.0)).max(TILE + PAD * 2.0 + footer);
+    let h = (rows as f32 * TILE + PAD * 2.0 + footer).min(max_h);
     (w, h)
 }
 
@@ -105,9 +135,19 @@ pub fn draw_flyout(ui: &mut Ui) {
         ui.p.stroke(area.inset(1.0, 1.0), 15.0, 1.5, c.accent);
     }
     let overflow = partition(st, ui.ctx).overflow;
-    let a = area.inset(PAD, PAD);
+    let dragging = st.tray_drag.as_ref().is_some_and(|d| d.origin == Origin::Bar);
+    let lang = has_language_in_tray(st);
+    let mut a = area.inset(PAD, PAD);
+    if lang {
+        let footer = a.cut_bottom(LANG_ROW);
+        draw_language_row(ui, footer);
+        if !overflow.is_empty() || dragging {
+            let sep = a.cut_bottom(LANG_GAP);
+            ui.p.fill(rect(sep.x + 4.0, sep.cy() - 0.5, sep.w - 8.0, 1.0), 0.0, c.line);
+        }
+    }
     if overflow.is_empty() {
-        if st.tray_drag.as_ref().is_some_and(|d| d.origin == Origin::Bar) {
+        if dragging {
             ui.center(tr("Drop here to hide"), a, 12.5, 600, if targeted { c.accent } else { c.dim });
         }
         return;
@@ -130,10 +170,40 @@ pub fn body_flyout(ui: &mut Ui) {
     draw_grid(ui, ui.p.area(), &overflow, cols);
 }
 
+pub fn draw_language_row(ui: &mut Ui, mut r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let input = &st.input;
+    let detail = &input.active.label;
+    let options = || Act::Url("ms-settings:regionlanguage".into());
+    if let Some(mode) = input.mode {
+        let m = r.cut_left(34.0);
+        ui.p.fill(m, 10.0, c.card);
+        ui.center(mode, m, 13.0, 600, c.text);
+        let spot = ui.spot(m, tr("Input mode"), 10.0, Act::ToggleInputMode);
+        spot.detail = format!("{mode} · {detail}");
+        spot.alt = options();
+        spot.tip = Some(spot.detail.clone());
+        r.cut_left(6.0);
+    }
+    ui.p.fill(r, 10.0, c.card);
+    let mut inner = r.inset(10.0, 0.0);
+    ui.p.icon(g::KEYBOARD, inner.cut_left(16.0), 14.0, c.dim);
+    inner.cut_left(8.0);
+    ui.p.icon(g::RIGHT, inner.cut_right(12.0), 10.0, c.dim);
+    inner.cut_right(6.0);
+    let text = if input.active.badge.is_empty() { tr("Input language") } else { input.active.badge.as_str() };
+    ui.text(text, inner, 12.5, 600, c.text);
+    let spot = ui.spot(r, tr("Input language"), 10.0, Act::Open(What::Menu(Menu::Keyboard)));
+    spot.alt = options();
+    spot.detail = detail.clone();
+    spot.tip = Some(if detail.is_empty() { "Win + Space".into() } else { format!("{detail}  ·  Win + Space") });
+}
+
 fn draw_grid(ui: &mut Ui, a: Rect, overflow: &[usize], cols: usize) {
     let (st, c) = (ui.st, ui.c);
+    let ox = a.x + ((a.w - cols as f32 * TILE) / 2.0).max(0.0).floor();
     for (n, &idx) in overflow.iter().enumerate() {
-        let cell = rect(a.x + (n % cols) as f32 * TILE, a.y + (n / cols) as f32 * TILE, TILE, TILE);
+        let cell = rect(ox + (n % cols) as f32 * TILE, a.y + (n / cols) as f32 * TILE, TILE, TILE);
         let tile = cell.center(36.0, 36.0);
         let dragged = st.tray_drag.as_ref().is_some_and(|d| d.origin == Origin::Overflow && d.key == st.tray[idx].pin_key);
         if dragged {
@@ -242,7 +312,7 @@ impl App {
                     if let Some(i) = idx {
                         self.screens[i].land(Island::Tray, self.motion);
                     }
-                    let empty_overflow = partition(&self.st, ctx).overflow.is_empty();
+                    let empty_overflow = !has_overflow_content(&self.st, ctx);
                     if self.panel() == Some(&What::Widget(Island::Tray)) && (grab.auto_opened || empty_overflow) {
                         self.close(false);
                     }

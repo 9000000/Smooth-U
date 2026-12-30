@@ -21,7 +21,7 @@ use charging::Charging;
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, InputLanguage, Island, MotionSpeed, MotionStyle, Seat, StartIcon, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -52,6 +52,7 @@ pub enum Tick {
     HideBar,
     Arrange,
     Minute,
+    ClockSecond,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -555,10 +556,17 @@ impl App {
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         self.ask_charge(bar);
-        let watch = bar && self.st.cfg.bar.input_language || self.visible && !self.game && self.st.cfg.compact.language && self.screens.iter().any(|s| s.side == Side::Compact);
+        let watch = bar && self.st.cfg.bar.input_language != InputLanguage::Off || self.visible && !self.game && self.st.cfg.compact.language && self.screens.iter().any(|s| s.side == Side::Compact);
         if self.input_visible != watch {
             self.input_visible = watch;
             let _ = self.to.language.send(os::language::Cmd::Watch(watch));
+        }
+        let show_seconds =
+            self.st.cfg.general.clock_seconds && self.visible && !self.game && (bar || self.screens.iter().any(|s| s.side == Side::Compact) || matches!(self.panel(), Some(What::Clock | What::Home)));
+        if show_seconds && !self.waiting(Tick::ClockSecond) {
+            self.after(Tick::ClockSecond, util::ms_until_next_second());
+        } else if !show_seconds {
+            self.cancel(Tick::ClockSecond);
         }
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
@@ -632,6 +640,10 @@ impl App {
                 self.power();
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
+            }
+            Tick::ClockSecond => {
+                self.st.now = util::local_now();
+                self.dirty |= topic::CLOCK;
             }
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
@@ -1336,6 +1348,10 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::ChosenIcon(id, path) if id == crate::views::bar::START => self.set(move |c| {
+                c.bar.start_icon = StartIcon::Custom;
+                c.bar.start_icon_path = path.clone();
+            }),
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
@@ -2043,6 +2059,11 @@ impl App {
                 }
             }
         }
+        if what == What::Widget(Island::Tray) && self.st.cfg.bar.input_language == InputLanguage::Tray {
+            if let Some(target) = self.external_target() {
+                let _ = self.to.language.send(os::language::Cmd::Menu(Some(target)));
+            }
+        }
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
@@ -2126,6 +2147,9 @@ impl App {
         self.shown.tip = None;
         let origin = self.release_start();
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Widget(Island::Tray) && self.input_target.is_none() {
+            let _ = self.to.language.send(os::language::Cmd::Menu(None));
+        }
         if self.st.tray_open.take().is_some() || self.st.tray_drag.take().is_some() {
             self.dirty |= topic::TRAY;
         }
@@ -2181,9 +2205,16 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// The non-Smooth foreground window, falling back to the window active before our panel opened.
+    pub fn external_target(&self) -> Option<isize> {
+        let fg = wins::foreground();
+        let own = self.screens.iter().any(|s| s.input == fg);
+        let target = if own { self.before } else { fg };
+        (target != 0 && wins::exists(target)).then_some(target)
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         if what == What::Menu(Menu::Keyboard) {
-            self.input_target = Some(wins::foreground());
+            self.input_target = self.external_target();
             let _ = self.to.language.send(os::language::Cmd::Menu(self.input_target));
         }
         self.clear_tray_menu();
@@ -2362,7 +2393,7 @@ impl App {
                 if self.st.tray_drag.is_none() {
                     if let Some(mon) = self.shown.panel.as_ref().filter(|p| p.what == What::Widget(Island::Tray)).map(|p| p.monitor) {
                         let ctx = self.screen(mon).map(|s| s.ctx).unwrap_or_default();
-                        if crate::tray::partition(&self.st, ctx).overflow.is_empty() {
+                        if !crate::tray::has_overflow_content(&self.st, ctx) {
                             self.close(false);
                         }
                     }
@@ -2451,10 +2482,10 @@ impl App {
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
-        let own = own.to_string();
+        let own = Version::own_label();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth U is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth U {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+            Some(News::Updated) => self.say_update(&tr("Smooth U is now {}").replace("{}", own), tr("Click to see what is new")),
+            Some(News::Failed(v)) => self.say_update(&tr("Smooth U {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", own)),
             None => {}
         }
     }
@@ -2629,10 +2660,15 @@ impl App {
         } else if was.bar.height != now.bar.height || was.bar.icon_size != now.bar.icon_size {
             self.later(Tick::Restyle, 70);
         }
-        if self.st.tray_drag.is_none() && (was.bar.tray_pins != now.bar.tray_pins || was.bar.tray_show_all != now.bar.tray_show_all || was.bar.order != now.bar.order) {
+        if was.general.clock_seconds != now.general.clock_seconds {
+            self.st.now = util::local_now();
+        }
+        if self.st.tray_drag.is_none()
+            && (was.bar.tray_pins != now.bar.tray_pins || was.bar.tray_show_all != now.bar.tray_show_all || was.bar.order != now.bar.order || was.bar.input_language != now.bar.input_language)
+        {
             if let Some(mon) = self.shown.panel.as_ref().filter(|p| p.what == What::Widget(Island::Tray)).map(|p| p.monitor) {
                 let ctx = self.screen(mon).map(|s| s.ctx).unwrap_or_default();
-                if !now.bar.order.contains(&Island::Tray) || crate::tray::partition(&self.st, ctx).overflow.is_empty() {
+                if !now.bar.order.contains(&Island::Tray) || !crate::tray::has_overflow_content(&self.st, ctx) {
                     self.close(false);
                 }
             }

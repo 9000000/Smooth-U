@@ -34,12 +34,29 @@ impl App {
         }
         match a {
             Act::ChooseKeyboard(key) => {
+                if matches!(self.panel(), Some(What::Widget(smooth_core::config::Island::Tray) | What::Quick(_))) {
+                    self.close(false);
+                }
                 if let Some(window) = target {
+                    let fg = wins::foreground();
+                    if self.screens.iter().any(|s| s.input == fg) && wins::exists(window) && window != fg {
+                        wins::front(window);
+                    }
                     let _ = self.to.language.send(smooth_platform::language::Cmd::Choose(window, key));
                 }
             }
             Act::ToggleInputMode => {
-                let _ = self.to.language.send(smooth_platform::language::Cmd::Toggle(wins::foreground()));
+                let target = self.external_target();
+                if matches!(self.panel(), Some(What::Widget(smooth_core::config::Island::Tray) | What::Quick(_))) {
+                    self.close(false);
+                }
+                if let Some(window) = target {
+                    let fg = wins::foreground();
+                    if self.screens.iter().any(|s| s.input == fg) && wins::exists(window) && window != fg {
+                        wins::front(window);
+                    }
+                    let _ = self.to.language.send(smooth_platform::language::Cmd::Toggle(window));
+                }
             }
             Act::Fold(n) => {
                 if n == 0 {
@@ -131,6 +148,7 @@ impl App {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
             }
+            Act::ChooseStartIcon => jobs::choose_icon(&self.link, crate::views::bar::START.into()),
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),

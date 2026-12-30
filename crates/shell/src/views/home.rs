@@ -73,7 +73,7 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
         head.cut_right(8.0);
     }
-    let time = st.clock(minutes(st.now));
+    let time = st.clock_now();
     let w = ui.p.measure(&time, 30.0, 600) + 6.0;
     ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
     head.cut_right(10.0);
@@ -398,7 +398,7 @@ pub fn draw_clock(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.);
     ui.icon_button(head.cut_right(40.).center(36., 36.), g::HOME, tr("Home"), Act::Open(What::Home)).tip = Some(tr("Home").into());
-    ui.text(&st.clock(minutes(st.now)), head.cut_top(30.), 25., 600, c.text);
+    ui.text(&st.clock_now(), head.cut_top(30.), 25., 600, c.text);
     ui.text(&capital(&long_date(st.today())), head, 12.5, 400, c.dim);
     a.cut_top(12.);
     calendar(ui, a, true);
@@ -432,6 +432,7 @@ fn calendar(ui: &mut Ui, mut a: Rect, full: bool) {
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
+    let show_lunar = st.cfg.general.lunar_calendar;
     for week in 0..weeks(st, month) {
         for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
@@ -449,13 +450,32 @@ fn calendar(ui: &mut Ui, mut a: Rect, full: bool) {
             } else {
                 c.text
             };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
             let count = st.agenda(d).len().min(3);
-            for k in 0..count {
-                let n = count as f32;
-                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+            if show_lunar {
+                ui.center(&d.d.to_string(), rect(q.x, q.y, q.w, 18.0), 13.0, 600, col);
+                let lunar = smooth_core::lunar::from_solar(d);
+                let lunar_col = if on {
+                    c.on_accent.alpha(c.on_accent.a * 0.85)
+                } else if month && d.m != st.day.m {
+                    c.faint.alpha(c.faint.a * 0.75)
+                } else {
+                    c.dim
+                };
+                ui.center(&lunar.cell_label(), rect(q.x, q.y + 16.5, q.w, 12.0), 8.5, 400, lunar_col);
+                for k in 0..count {
+                    let n = count as f32;
+                    ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 4.5, q.bottom() - 3.0, 1.4, if on { c.on_accent } else { c.accent });
+                }
+                let lunar_label = if lunar.leap { format!("{}/{} {}", lunar.day, lunar.month, tr("leap month")) } else { format!("{}/{} {}", lunar.day, lunar.month, tr("lunar")) };
+                ui.spot(q, &format!("{}, {}", long_date(d), lunar_label), 12.0, Act::Day(d)).role = Role::Radio(on);
+            } else {
+                ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+                for k in 0..count {
+                    let n = count as f32;
+                    ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+                }
+                ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
             }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
     a.cut_top(8.0);

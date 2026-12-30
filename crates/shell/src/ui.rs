@@ -1,8 +1,9 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
-use smooth_compose::{Align, Bitmap, Painter, Sky, TextStyle};
-use smooth_core::color::{Color, Palette};
+use smooth_compose::{Align, Bitmap, Painter, Sky, Step, TextStyle};
+use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::config::StartIcon;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -145,7 +146,7 @@ pub enum Drawn {
     Letter(String),
     Dot(Color),
     /// The mark of Start.
-    Mark,
+    Mark(StartIcon),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -153,7 +154,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Mark(a), Drawn::Mark(b)) => a == b,
             _ => false,
         }
     }
@@ -466,13 +467,52 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => icon(p, c, b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+        Drawn::Mark(style) => match style {
+            StartIcon::Smooth | StartIcon::Custom => {
+                for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let s = r.h * 0.285;
+                    let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
+                    p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+                }
             }
-        }
+            StartIcon::Win11 => {
+                let total = r.h * 0.78;
+                let gap = (r.h * 0.065).max(1.2);
+                let s = (total - gap) / 2.0;
+                let rad = (s * 0.10).max(0.8);
+                let left = r.cx() - total / 2.0;
+                let top = r.cy() - total / 2.0;
+                let panes = [(0, 0, rgb(0x55ccff), rgb(0x32aef8)), (1, 0, rgb(0x38b6fa), rgb(0x1b96ea)), (0, 1, rgb(0x289eed), rgb(0x1181db)), (1, 1, rgb(0x1588e0), rgb(0x006cc8))];
+                for (col, row, a, b) in panes {
+                    let q = rect(left + col as f32 * (s + gap), top + row as f32 * (s + gap), s, s);
+                    p.fill_gradient(q, rad, &[(0.0, a), (1.0, b)], false);
+                }
+            }
+            StartIcon::Win10 => {
+                let size = r.h * 0.78;
+                let x0 = r.cx() - size / 2.0;
+                let x2 = r.cx() + size / 2.0;
+                let y0 = r.cy() - size / 2.0;
+                let y2 = r.cy() + size / 2.0;
+                let gap = (r.h * 0.055).max(1.1);
+                let xm = x0 + size * 0.43;
+                let ym = r.cy();
+                let tilt = size * 0.125;
+                let yt = |x: f32| y0 + tilt * (x2 - x) / size;
+                let yb = |x: f32| y2 - tilt * (x2 - x) / size;
+                let col = if c.dark { rgb(0x28b5f5) } else { rgb(0x0078d4) };
+                let quad = |ax: f32, bx: f32, top_a: f32, top_b: f32, bot_b: f32, bot_a: f32| {
+                    p.shape((ax, top_a), &[Step::Line(bx, top_b), Step::Line(bx, bot_b), Step::Line(ax, bot_a)], col);
+                };
+                let (lx0, lx1) = (x0, xm - gap / 2.0);
+                let (rx0, rx1) = (xm + gap / 2.0, x2);
+                let (ty1, by0) = (ym - gap / 2.0, ym + gap / 2.0);
+                quad(lx0, lx1, yt(lx0), yt(lx1), ty1, ty1);
+                quad(rx0, rx1, yt(rx0), yt(rx1), ty1, ty1);
+                quad(lx0, lx1, by0, by0, yb(lx1), yb(lx0));
+                quad(rx0, rx1, by0, by0, yb(rx1), yb(rx0));
+            }
+        },
     }
 }
 

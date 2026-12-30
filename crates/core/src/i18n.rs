@@ -270,6 +270,14 @@ pub fn short_date(day: crate::date::Date) -> String {
         format!("{w} {}", day.d)
     }
 }
+pub fn short_date_month(day: crate::date::Date) -> String {
+    let w = weekday_short(day.weekday());
+    if chinese() {
+        format!("{:02}/{:02} {w}", day.m, day.d)
+    } else {
+        format!("{w} {:02}/{:02}", day.d, day.m)
+    }
+}
 pub fn language_code() -> &'static str {
     current().code
 }
@@ -389,6 +397,8 @@ mod tests {
         set_language("en");
         assert_eq!((f(1), f(2)), ("1 window".into(), "2 windows".into()));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
+        assert_eq!(short_date_month(crate::date::Date::new(2026, 12, 30)), "Wed 30/12");
+        assert_eq!(short_date_month(crate::date::Date::new(2026, 1, 5)), "Mon 05/01");
         assert_eq!(tr("Settings"), "Settings");
         assert_eq!((weekday_short(0), weekday_short(7), month(12)), ("Mon", "Mon", "December"));
         assert_eq!(language_code(), "en");
@@ -470,6 +480,10 @@ mod tests {
         }
         set_language("tr");
         assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
+        set_language("vi");
+        assert_eq!(short_date_month(crate::date::Date::new(2026, 12, 30)), "T4 30/12");
+        set_language("zh-cn");
+        assert_eq!(short_date_month(crate::date::Date::new(2026, 12, 30)), "12/30 周三");
         set_language("fr");
         assert_eq!([plural(0, "day", "days"), plural(1, "day", "days"), plural(2, "day", "days")], ["0 jour", "1 jour", "2 jours"].map(String::from));
         set_language("en");

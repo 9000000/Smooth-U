@@ -77,7 +77,29 @@ impl GlassResolution {
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm, Fluid });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
-choice!(DateStyle { Weekday, DayMonth, MonthDay });
+choice!(DateStyle { Weekday, WeekdayDayMonth, DayMonth, MonthDay });
+choice!(
+    /// Where the keyboard / input language switcher appears.
+    InputLanguage { Tray, Bar, Off }
+);
+choice!(
+    /// Icon shown on the Start button of the bar.
+    StartIcon { Smooth, Win11, Win10, Custom }
+);
+
+fn de_input_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<InputLanguage, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Bool(bool),
+        Mode(InputLanguage),
+    }
+    match Value::deserialize(d)? {
+        Value::Bool(true) => Ok(InputLanguage::Tray),
+        Value::Bool(false) => Ok(InputLanguage::Off),
+        Value::Mode(m) => Ok(m),
+    }
+}
 choice!(Reach { Listed, Others });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
@@ -189,8 +211,10 @@ pub struct General {
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
+    pub clock_seconds: bool,
     pub date: DateStyle,
     pub week_starts_monday: bool,
+    pub lunar_calendar: bool,
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
@@ -220,7 +244,11 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub shadow: BarShadow,
-    pub input_language: bool,
+    #[serde(deserialize_with = "de_input_language")]
+    pub input_language: InputLanguage,
+    pub start_icon: StartIcon,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub start_icon_path: String,
     /// Percentage of the row's unused space to put before each island.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub positions: BTreeMap<Island, u8>,
@@ -476,8 +504,10 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             clock: Clock::Auto,
+            clock_seconds: false,
             date: DateStyle::Weekday,
             week_starts_monday: true,
+            lunar_calendar: true,
             welcomed: false,
             updates: true,
         }
@@ -586,7 +616,9 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai, ShowDesktop],
-            input_language: true,
+            input_language: InputLanguage::Tray,
+            start_icon: StartIcon::Smooth,
+            start_icon_path: String::new(),
             shadow: BarShadow::default(),
             positions: BTreeMap::new(),
             all_screens: true,
@@ -856,8 +888,8 @@ mod tests {
     fn position_roundtrip_and_reorder() {
         use Island::*;
         let mut c = Config::parse("[bar]\norder = ['status','pill','apps']");
-        assert!(c.bar.input_language);
-        c.bar.input_language = false;
+        assert_eq!(c.bar.input_language, InputLanguage::Tray);
+        c.bar.input_language = InputLanguage::Off;
         c.bar.position_island(Status, 0);
         c.bar.position_island(Apps, 100);
         c.repair();
@@ -953,7 +985,35 @@ mod tests {
         assert_eq!(cfg.general.language, "zh-cn");
         assert_eq!(cfg.bar.order[0], Island::ShowDesktop);
         assert_eq!(cfg.bar.order.iter().filter(|&&i| i == Island::ShowDesktop).count(), 1);
-        assert!(!cfg.bar.input_language);
+        assert_eq!(cfg.bar.input_language, InputLanguage::Off);
+        assert_eq!(Config::parse("[bar]\ninput_language = true\n").bar.input_language, InputLanguage::Tray);
+        assert_eq!(Config::parse("[bar]\ninput_language = \"bar\"\n").bar.input_language, InputLanguage::Bar);
+        assert_eq!(Config::parse("[bar]\ninput_language = \"tray\"\n").bar.input_language, InputLanguage::Tray);
+        assert_eq!(Config::parse("[bar]\ninput_language = \"off\"\n").bar.input_language, InputLanguage::Off);
+    }
+
+    #[test]
+    fn clock_seconds_date_month_and_start_icon_roundtrip() {
+        let mut c = Config::default();
+        assert!(!c.general.clock_seconds);
+        assert!(c.general.lunar_calendar);
+        assert_eq!(c.general.date, DateStyle::Weekday);
+        assert_eq!(c.bar.start_icon, StartIcon::Smooth);
+        assert!(c.bar.start_icon_path.is_empty());
+
+        c.general.clock_seconds = true;
+        c.general.lunar_calendar = false;
+        c.general.date = DateStyle::WeekdayDayMonth;
+        c.bar.input_language = InputLanguage::Bar;
+        c.bar.start_icon = StartIcon::Win11;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+
+        c.bar.start_icon = StartIcon::Win10;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+
+        c.bar.start_icon = StartIcon::Custom;
+        c.bar.start_icon_path = r"C:\icons\win.png".into();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn languages_round_trip() {

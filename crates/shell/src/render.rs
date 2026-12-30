@@ -111,6 +111,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.tray_show_all = true;
             return Some(vec![]);
         }
+        "bar-win11" => {
+            st.cfg.bar.order = Config::default().bar.order;
+            st.cfg.bar.start_icon = smooth_core::config::StartIcon::Win11;
+            st.cfg.general.clock_seconds = true;
+            st.cfg.general.date = smooth_core::config::DateStyle::WeekdayDayMonth;
+            return Some(vec![]);
+        }
+        "bar-win10" => {
+            st.cfg.bar.order = Config::default().bar.order;
+            st.cfg.bar.start_icon = smooth_core::config::StartIcon::Win10;
+            st.cfg.general.clock_seconds = true;
+            st.cfg.general.date = smooth_core::config::DateStyle::WeekdayDayMonth;
+            return Some(vec![]);
+        }
         "tray" => What::Widget(Island::Tray),
         "desktop-music" => {
             let t = st.track.as_mut()?;
@@ -659,21 +673,71 @@ fn bar_size_and_edge_inset_controls_render_cleanly() -> Result<()> {
         assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::BarFontScale))));
         assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::BarInset))));
         assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::IconSize))));
+        assert!(ui.out.spots.iter().any(|s| s.label == tr("Hidden tray")));
+        assert!(ui.out.spots.iter().any(|s| s.label == "Windows 11"));
+        assert!(ui.out.spots.iter().any(|s| s.label == "Windows 10"));
+        assert!(ui.out.spots.iter().any(|s| s.label == tr("Custom")));
         assert!(ui.out.spots.iter().any(|s| s.label == tr("Grouped")));
         assert!(ui.out.spots.iter().any(|s| s.label == tr("Per window")));
         assert!(ui.out.spots.iter().any(|s| s.label == tr("Show all tray icons")));
     })?;
-    assert!(gfx.shared.cut().is_empty());
-    // Render tray flyout (both populated overflow and empty drop-target state) with zero text clipping.
+    let cut = gfx.shared.cut();
+    assert!(cut.is_empty(), "Page::Bar cut: {cut:?}");
+    // Settings -> General with seconds toggle, WeekdayDayMonth date option, and Lunar calendar toggle.
+    gfx.offscreen(640, 1400, 1., |p| {
+        let mut ui = Ui::new(p, &st, &st.pal, ctx);
+        views::body(&mut ui, &What::Settings(Page::General));
+        assert!(ui.out.spots.iter().any(|s| s.label == tr("Show seconds")));
+        assert!(ui.out.spots.iter().any(|s| s.label == tr("Lunar calendar")));
+        let example_month = st.date(Date::of(st.now), smooth_core::config::DateStyle::WeekdayDayMonth);
+        assert!(ui.out.spots.iter().any(|s| s.label == example_month));
+    })?;
+    let cut = gfx.shared.cut();
+    assert!(cut.is_empty(), "Page::General cut: {cut:?}");
+    // Clock & Home calendars with lunar_calendar on and off.
+    for lunar in [true, false] {
+        st.cfg.general.lunar_calendar = lunar;
+        for what in [What::Clock, What::Home] {
+            let sz = views::size(&st, &gfx.shared, ctx, &what);
+            gfx.shared.cut();
+            gfx.offscreen(sz.0.ceil() as u32, sz.1.ceil() as u32, 1.0, |p| {
+                let out = view(p, &st, ctx, &what, rect(0.0, 0.0, sz.0, sz.1));
+                let has_lunar_spot = out.spots.iter().any(|s| s.label.contains(tr("lunar")) || s.label.contains(tr("leap month")));
+                assert_eq!(has_lunar_spot, lunar, "{what:?} lunar={lunar}");
+            })?;
+            let cut = gfx.shared.cut();
+            assert!(cut.is_empty(), "{what:?} lunar={lunar} cut: {cut:?}");
+        }
+    }
+    st.cfg.general.lunar_calendar = true;
+    // Settings -> Bar with Custom start icon reveals the Choose button.
+    st.cfg.bar.start_icon = smooth_core::config::StartIcon::Custom;
+    gfx.offscreen(640, 2200, 1., |p| {
+        let mut ui = Ui::new(p, &st, &st.pal, ctx);
+        views::body(&mut ui, &What::Settings(Page::Bar));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::ChooseStartIcon)));
+    })?;
+    let cut = gfx.shared.cut();
+    assert!(cut.is_empty(), "Page::Bar Custom cut: {cut:?}");
+    st.cfg.bar.start_icon = smooth_core::config::StartIcon::Smooth;
+    // Render tray flyout (populated overflow + language footer, language-only, and drop-target state) with zero text clipping.
     let tray_size = views::size(&st, &gfx.shared, ctx, &What::Widget(Island::Tray));
-    assert!(tray_size.0 >= 120.0 && tray_size.1 >= 48.0);
+    assert!(tray_size.0 >= 120.0 && tray_size.1 >= 80.0);
     gfx.offscreen(tray_size.0.ceil() as u32, tray_size.1.ceil() as u32, 1.0, |p| {
         let mut ui = Ui::new(p, &st, &st.pal, ctx);
         views::draw(&mut ui, &What::Widget(Island::Tray));
         assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Tray(_))));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))));
     })?;
     assert!(gfx.shared.cut().is_empty());
     st.cfg.bar.tray_pins = st.tray.iter().map(|t| t.pin_key.clone()).collect();
+    let lang_only_size = views::size(&st, &gfx.shared, ctx, &What::Widget(Island::Tray));
+    gfx.offscreen(lang_only_size.0.ceil() as u32, lang_only_size.1.ceil() as u32, 1.0, |p| {
+        let mut ui = Ui::new(p, &st, &st.pal, ctx);
+        views::draw(&mut ui, &What::Widget(Island::Tray));
+        assert!(ui.out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))));
+    })?;
+    assert!(gfx.shared.cut().is_empty());
     st.tray_drag = Some(crate::tray::Drag { key: st.tray[0].pin_key.clone(), origin: crate::tray::Origin::Bar, target: Some(crate::tray::Target::Overflow) });
     let drop_size = views::size(&st, &gfx.shared, ctx, &What::Widget(Island::Tray));
     gfx.offscreen(drop_size.0.ceil() as u32, drop_size.1.ceil() as u32, 1.0, |p| {
@@ -683,6 +747,21 @@ fn bar_size_and_edge_inset_controls_render_cleanly() -> Result<()> {
     assert!(gfx.shared.cut().is_empty());
     st.tray_drag = None;
     st.cfg.bar.tray_pins = vec!["app:evkey:1".into(), "app:discord:1".into()];
+    // Verify clock seconds, WeekdayDayMonth date, and Win11/Win10 Start icons render cleanly.
+    st.cfg.general.clock_seconds = true;
+    st.cfg.general.date = smooth_core::config::DateStyle::WeekdayDayMonth;
+    for icon_style in [smooth_core::config::StartIcon::Smooth, smooth_core::config::StartIcon::Win11, smooth_core::config::StartIcon::Win10] {
+        st.cfg.bar.start_icon = icon_style;
+        gfx.shared.cut();
+        let (w, h, px) = paint(&gfx, &st, &[], 1.0)?;
+        assert_eq!(w, 1920);
+        assert!(h >= 130);
+        assert!(!px.is_empty());
+        assert!(gfx.shared.cut().is_empty(), "cut text for start_icon={icon_style:?}");
+    }
+    st.cfg.general.clock_seconds = false;
+    st.cfg.general.date = smooth_core::config::DateStyle::Weekday;
+    st.cfg.bar.start_icon = smooth_core::config::StartIcon::Smooth;
     for mode in smooth_core::config::AppButtons::ALL {
         st.cfg.bar.app_buttons = *mode;
         for (height, inset, font_scale) in [(32.0, 0, 80), (40.0, 11, 100), (64.0, 48, 140)] {
