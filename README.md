@@ -174,8 +174,10 @@ cargo build --release --locked -p smooth-shell
 
 **[爱发电](https://ifdian.net/a/Walifun)**　·　**[Ko-fi](https://ko-fi.com/walifun)**
 
-### 赞助名单 [查看官网赞助名单](https://smoothu.walifun.com/#sponsors)
+### 赞助名单 
 
-reddaw
-CENT-壹佰 
+[查看官网赞助名单](https://smoothu.walifun.com/#sponsors)
+
+- reddaw
+- CENT-壹佰 
 
