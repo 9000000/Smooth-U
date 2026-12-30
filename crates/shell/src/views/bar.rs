@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Showing, Shows, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, Showing, Shows, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
@@ -1075,23 +1075,45 @@ pub const TITLE_CHARS: usize = 5;
 pub const TITLE_MAX: f32 = 54.0;
 /// Smallest readable title width before titles collapse to icons only.
 pub const TITLE_MIN: f32 = 36.0;
+/// Compact width for the grouped window-count label in `Several::Show` ("Group all") mode.
+pub const COUNT_TITLE_W: f32 = 24.0;
 
 /// Compact label shown next to an open app icon on the bar (at most 5 characters).
 pub fn short_title(name: &str) -> String {
     name.trim().chars().take(TITLE_CHARS).collect::<String>().trim_end().to_string()
 }
 
-/// How wide each open app's title next to its icon is, sharing `room` left over on the bar.
+/// Whether a task displays a title or window-count label next to its bar icon.
+/// In `Several::Show` ("Group all") mode, only apps with 2+ open windows show their count.
+pub fn task_has_title(st: &State, t: &smooth_core::tasks::Task) -> bool {
+    match st.cfg.bar.several {
+        Several::Show => t.windows.len() > 1,
+        Several::Next | Several::Apart => !t.windows.is_empty(),
+    }
+}
+
+/// Label drawn next to an app icon on the bar: window count in `Several::Show` ("Group all"),
+/// or up to 5 characters of the title otherwise.
+pub fn title_label(st: &State, t: &smooth_core::tasks::Task, name: &str) -> String {
+    if st.cfg.bar.several == Several::Show {
+        t.windows.len().to_string()
+    } else {
+        short_title(name)
+    }
+}
+
+/// How wide each titled task's label next to its icon is, sharing `room` left over on the bar.
 pub fn title_width(st: &State, shown: &[smooth_core::tasks::Task], room: f32) -> f32 {
     if !st.cfg.bar.titles || st.cfg.bar.edge.upright() {
         return 0.0;
     }
-    let open = shown.iter().filter(|t| !t.windows.is_empty()).count();
-    if open == 0 {
+    let titled = shown.iter().filter(|t| task_has_title(st, t)).count();
+    if titled == 0 {
         return 0.0;
     }
-    let each = (room / open as f32).min(TITLE_MAX).floor();
-    if each < TITLE_MIN {
+    let (max_w, min_w) = if st.cfg.bar.several == Several::Show { (COUNT_TITLE_W, COUNT_TITLE_W) } else { (TITLE_MAX, TITLE_MIN) };
+    let each = (room / titled as f32).min(max_w).floor();
+    if each < min_w {
         0.0
     } else {
         each
@@ -1124,7 +1146,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     let n = tasks.len().min(ctx.apps);
     for (i, t) in tasks[..n].iter().enumerate() {
-        let title = if t.windows.is_empty() { 0.0 } else { title };
+        let title = if task_has_title(st, t) { title } else { 0.0 };
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
             let AppButton { name, act, menu, key } = button(st, t);
@@ -1135,7 +1157,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.p.fill(line, 0.5, c.track);
             }
             if title > 0.0 {
-                let label = short_title(&name);
+                let label = title_label(st, t, &name);
                 ui.text(&label, rect(r.right() - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
             }
             let alert = st.alert(t);
@@ -2021,5 +2043,21 @@ mod tests {
         assert_eq!(short_title("Trình duyệt"), "Trình");
         assert_eq!(short_title("Cài đặt"), "Cài đ");
         assert_eq!(short_title("   "), "");
+    }
+    #[test]
+    fn group_all_shows_window_count_only_for_multiple_windows() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.titles = true;
+        st.cfg.bar.several = Several::Show;
+        let closed = smooth_core::tasks::Task { id: "a".into(), windows: vec![], pinned: true };
+        let one = smooth_core::tasks::Task { id: "b".into(), windows: vec![1], pinned: true };
+        let three = smooth_core::tasks::Task { id: "c".into(), windows: vec![2, 3, 4], pinned: true };
+        assert!(!task_has_title(&st, &closed));
+        assert!(!task_has_title(&st, &one));
+        assert!(task_has_title(&st, &three));
+        assert_eq!(title_label(&st, &three, "Google Chrome"), "3");
+        assert_eq!(title_width(&st, &[closed.clone(), one.clone()], 500.0), 0.0);
+        assert_eq!(title_width(&st, &[closed, one, three], 500.0), COUNT_TITLE_W);
     }
 }

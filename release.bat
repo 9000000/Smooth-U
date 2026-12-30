@@ -42,7 +42,11 @@ for /f "usebackq delims=" %%i in (`git remote get-url origin ^<nul 2^>nul`) do s
 if not defined REMOTE_URL set "REMOTE_URL=(chua cau hinh origin)"
 
 set "REPO_WEB="
-for /f "usebackq delims=" %%i in (`%PS_EXE% -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "$u=($env:REMOTE_URL).Trim(); if($u -match '^git@github\.com:(.+?)(?:\.git)?$'){'https://github.com/'+$Matches[1]} elseif($u -match '^https?://github\.com/(.+?)(?:\.git)?/?$'){'https://github.com/'+$Matches[1]}" ^<nul`) do set "REPO_WEB=%%i"
+set "REPO_SLUG="
+for /f "usebackq tokens=1,2 delims=|" %%a in (`%PS_EXE% -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "$u=($env:REMOTE_URL).Trim(); if($u -match '^git@github\.com:(.+?)(?:\.git)?$'){$s=$Matches[1]; Write-Output ('https://github.com/'+$s+'|'+$s)} elseif($u -match '^https?://github\.com/(.+?)(?:\.git)?/?$'){$s=$Matches[1].TrimEnd('/'); Write-Output ('https://github.com/'+$s+'|'+$s)}" ^<nul`) do (
+    set "REPO_WEB=%%a"
+    set "REPO_SLUG=%%b"
+)
 
 set "CUR_VER="
 set "SUGGEST_REL="
@@ -68,8 +72,8 @@ echo   Version Cargo  : %CUR_VER%
 echo ============================================================
 echo.
 echo   Chon che do thuc hien:
-echo     [1] Release chinh thuc        (Build + Push + Tag vX.Y.Z -^> GitHub Release)
-echo     [2] Pre-release - thu nghiem  (Build + Push + Tag vX.Y.Z-beta.1 -^> GitHub Pre-release)
+echo     [1] Release chinh thuc        (Build x64 + Upload thang len GitHub Release; Git build arm64)
+echo     [2] Pre-release - thu nghiem  (Build x64 + Upload thang Pre-release; Git build arm64)
 echo     [3] Build ^& Push code thuong  (Khong tao tag / release)
 echo     [4] Chi Build ^& dong goi      (Cuc bo, khong commit / push)
 echo     [0] Thoat
@@ -245,6 +249,21 @@ if not defined COMMIT_MSG set "COMMIT_MSG=%DEFAULT_MSG%"
 set "VER_CHANGED=0"
 if not "%NEW_VER%"=="%CUR_VER%" set "VER_CHANGED=1"
 
+set "HAS_TOKEN=0"
+if not defined TAG goto :show_confirm
+if not defined REPO_SLUG (
+    echo [LOI] Khong xac dinh duoc GitHub repository tu origin '%REMOTE_URL%'.
+    goto :fail
+)
+for /f "usebackq delims=" %%i in (`%PS_EXE% -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "$ok=$false; foreach($n in 'SMOOTH_GH_TOKEN','GITHUB_TOKEN'){if([Environment]::GetEnvironmentVariable($n,'Process') -or [Environment]::GetEnvironmentVariable($n,'User')){$ok=$true}}; if($ok){'1'}else{'0'}" ^<nul`) do set "HAS_TOKEN=%%i"
+if not "%HAS_TOKEN%"=="1" (
+    echo.
+    echo [!] Chua tim thay bien moi truong SMOOTH_GH_TOKEN ^(hoac GITHUB_TOKEN^) de upload GitHub Release.
+    echo     Hay chay PowerShell: [Environment]::SetEnvironmentVariable^('SMOOTH_GH_TOKEN','ghp_xxx','User'^)
+    goto :fail
+)
+
+:show_confirm
 echo.
 echo ============================================================
 echo   XAC NHAN THUC HIEN
@@ -253,6 +272,8 @@ echo   Che do         : %MODE_LABEL%
 echo   Nhanh Git      : %BRANCH%
 echo   Version        : %CUR_VER% -^> %NEW_VER%
 if defined TAG echo   Tag Git        : %TAG%
+if defined TAG echo   Upload x64     : Truc tiep tu may len GitHub Release ^(%REPO_SLUG%^)
+if defined TAG echo   Build arm64    : GitHub Actions tu dong build ^& bo sung vao Release
 if "%RUN_TEST%"=="1" echo   Chay test      : Co ^(cargo test --workspace^)
 if "%RUN_TEST%"=="0" echo   Chay test      : Khong
 if "%RUN_BUILD%"=="1" echo   Build ^& goi    : Co ^(target\release\smooth.exe + out\Smooth-U.exe + zip^)
@@ -284,7 +305,7 @@ set "CARGO_MODIFIED=0"
 
 if "%VER_CHANGED%"=="0" goto :step_test
 echo.
-echo [1/5] Dang cap nhat version trong Cargo.toml thanh %NEW_VER%...
+echo [1/6] Dang cap nhat version trong Cargo.toml thanh %NEW_VER%...
 %PS_EXE% -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "$q=[char]34; $p=(Resolve-Path 'Cargo.toml').Path; $t=[IO.File]::ReadAllText($p); $re=[regex]('(?ms)(\[workspace\.package\][^\[]*?\r?\nversion\s*=\s*'+$q+')([^'+$q+']+)('+$q+')'); if(-not $re.IsMatch($t)){exit 1}; $nv=$env:NEW_VER; $o=$re.Replace($t,{param($m)$m.Groups[1].Value+$nv+$m.Groups[3].Value},1); $o=$o.Replace([string][char]13+[char]10,[string][char]10); [IO.File]::WriteAllText($p,$o,(New-Object System.Text.UTF8Encoding($false)))"
 if errorlevel 1 (
     echo [LOI] Khong cap nhat duoc version trong Cargo.toml.
@@ -295,7 +316,7 @@ set "CARGO_MODIFIED=1"
 :step_test
 if "%RUN_TEST%"=="0" goto :step_build
 echo.
-echo [2/5] Dang chay cargo test --workspace...
+echo [2/6] Dang chay cargo test --workspace...
 cargo test --workspace
 if errorlevel 1 (
     echo [LOI] cargo test that bai! Da dung lai truoc khi push.
@@ -305,7 +326,7 @@ if errorlevel 1 (
 :step_build
 if "%RUN_BUILD%"=="0" goto :step_sync_lock
 echo.
-echo [3/5] Dang build ban release ^(cargo build --release -p smooth-shell^)...
+echo [3/6] Dang build ban release x64 ^(cargo build --release -p smooth-shell^)...
 cargo build --release -p smooth-shell
 if errorlevel 1 (
     echo [LOI] Build release that bai! Da dung lai truoc khi push.
@@ -321,7 +342,7 @@ if not "%BUILT_VER%"=="Smooth U %NEW_VER%" (
 echo [OK] Xac minh version: %BUILT_VER%
 
 echo.
-echo [4/5] Dang dong goi out\Smooth-U.exe va out\Smooth-U-x64.zip...
+echo [4/6] Dang dong goi out\Smooth-U.exe va out\Smooth-U-x64.zip...
 if exist "out\Smooth-U-x64.zip" del /f /q "out\Smooth-U-x64.zip"
 if "%IS_PWSH%"=="1" goto :pack_pwsh
 powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; & '.\scripts\package.ps1'"
@@ -340,7 +361,7 @@ goto :fail
 :step_sync_lock
 if "%VER_CHANGED%"=="0" goto :step_git
 echo.
-echo [3/5] Dang dong bo Cargo.lock voi version moi...
+echo [3/6] Dang dong bo Cargo.lock voi version moi...
 cargo metadata --format-version 1 >nul
 if errorlevel 1 (
     echo [LOI] Khong dong bo duoc Cargo.lock.
@@ -351,7 +372,7 @@ if errorlevel 1 (
 if "%MODE%"=="BUILD_ONLY" goto :done
 
 echo.
-echo [5/5] Dang commit va push len Git...
+echo [5/6] Dang commit va push len Git...
 set "HAS_CHANGES="
 for /f "usebackq delims=" %%i in (`git status --porcelain`) do set "HAS_CHANGES=1"
 if not defined HAS_CHANGES goto :git_skip_commit
@@ -397,6 +418,18 @@ if errorlevel 1 (
     goto :fail
 )
 
+echo.
+echo [6/6] Dang tao GitHub Release va upload ban x64 tu may len GitHub...
+set "PRE_FLAG="
+if "%MODE%"=="PRERELEASE" set "PRE_FLAG=-Prerelease"
+%PS_EXE% -NoProfile -InputFormat None -ExecutionPolicy Bypass -File "scripts\upload-release.ps1" -Repo "%REPO_SLUG%" -Tag "%TAG%" -Version "%NEW_VER%" %PRE_FLAG%
+if errorlevel 1 (
+    echo [LOI] Upload len GitHub Release that bai! Tag '%TAG%' da duoc push.
+    echo       De thu upload lai khong can build lai, chay:
+    echo       %PS_EXE% -NoProfile -ExecutionPolicy Bypass -File "scripts\upload-release.ps1" -Repo "%REPO_SLUG%" -Tag "%TAG%" -Version "%NEW_VER%" %PRE_FLAG%
+    goto :fail
+)
+
 :done
 echo.
 echo ============================================================
@@ -406,10 +439,10 @@ if "%RUN_BUILD%"=="1" echo   File build : %CD%\out\Smooth-U.exe
 if "%RUN_BUILD%"=="1" echo   File zip   : %CD%\out\Smooth-U-x64.zip
 if not "%MODE%"=="BUILD_ONLY" echo   Nhanh push : %BRANCH%
 if defined TAG echo   Tag da tao : %TAG% ^(%MODE_LABEL%^)
-if "%MODE%"=="RELEASE" echo   GitHub     : GitHub Actions se tu dong build ^& dang ban Release chinh thuc.
-if "%MODE%"=="PRERELEASE" echo   GitHub     : GitHub Actions se tu dong build ^& dang ban Pre-release.
+if defined TAG echo   Upload x64 : Da upload truc tiep Smooth-U.exe, Smooth-U-x64.zip, LICENSE, SHA256SUMS.txt
+if defined TAG echo   Build arm64: GitHub Actions dang tu dong build arm64 va bo sung vao cung Release.
 if not "%MODE%"=="BUILD_ONLY" if defined REPO_WEB echo   Actions    : %REPO_WEB%/actions
-if defined TAG if defined REPO_WEB echo   Releases   : %REPO_WEB%/releases
+if defined TAG if defined REPO_WEB echo   Release    : %REPO_WEB%/releases/tag/%TAG%
 echo ============================================================
 echo.
 pause

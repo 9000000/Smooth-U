@@ -3,7 +3,7 @@ use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, StartButton, Zone};
+use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Several, StartButton, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -160,7 +160,8 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 pub struct AppsAnchor {
     width: f32,
     tasks: usize,
-    open: usize,
+    titled: usize,
+    several: Several,
     titles: bool,
     slots: usize,
     title: f32,
@@ -173,14 +174,18 @@ impl AppsAnchor {
     pub fn place(saved: &mut Option<Self>, st: &State, ctx: &mut Ctx, row: &mut Vec<(Island, Rect)>, grown: &mut Option<(Island, (f32, f32))>) {
         let list = st.tasks_on(ctx.monitor);
         let tasks = list.len();
-        let open = list.iter().filter(|t| !t.windows.is_empty()).count();
+        let titled = list.iter().filter(|t| bar::task_has_title(st, t)).count();
         let bar = &st.cfg.bar;
         let position = bar.position(Island::Apps);
-        if saved.as_ref().is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.open != open || a.titles != bar.titles || a.position != position || a.order != bar.order) {
+        if saved
+            .as_ref()
+            .is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.titled != titled || a.several != bar.several || a.titles != bar.titles || a.position != position || a.order != bar.order)
+        {
             *saved = Some(Self {
                 width: ctx.w,
                 tasks,
-                open,
+                titled,
+                several: bar.several,
                 titles: bar.titles,
                 slots: ctx.apps,
                 title: ctx.title,
@@ -810,7 +815,7 @@ mod tests {
         // Typical 1920x1080 @ 125%/150% DPI (1536 / 1280 logical px) with standard bar islands and 6 open + 4 pinned apps.
         // Previously `ctx.w * 0.42` collapsed all titles once >3 apps were open despite huge empty bar room.
         for (w, h) in [(1536.0, 864.0), (1280.0, 720.0)] {
-            for several in [smooth_core::config::Several::Next, smooth_core::config::Several::Show, smooth_core::config::Several::Apart] {
+            for several in [Several::Next, Several::Apart] {
                 let (mut ctx, mut st) = screen(w, h);
                 st.cfg.bar.order = vec![Island::Tray, Island::Status, Island::Pill, Island::Apps, Island::ShowDesktop];
                 st.cfg.bar.several = several;
@@ -826,6 +831,17 @@ mod tests {
                 assert!(all.iter().all(|(_, r)| r.x >= margin - 0.5 && r.right() <= w - margin + 0.5), "all islands stay in bounds on {w}: {all:?}");
             }
         }
+        // In `Several::Show` ("Group all"), apps with 1 window hide their label and apps with 2+ windows show a compact count.
+        let (mut ctx, mut st) = screen(1536.0, 864.0);
+        st.cfg.bar.order = vec![Island::Tray, Island::Status, Island::Pill, Island::Apps, Island::ShowDesktop];
+        st.cfg.bar.several = Several::Show;
+        st.cfg.bar.titles = true;
+        st.tasks = vec![smooth_core::tasks::Task { id: "single".into(), windows: vec![1], pinned: true }, smooth_core::tasks::Task { id: "multi".into(), windows: vec![2, 3, 4], pinned: true }];
+        let with_titles = islands(&st, &sh, &mut ctx, None).iter().find(|i| i.0 == Island::Apps).unwrap().1.w;
+        assert_eq!(ctx.title, bar::COUNT_TITLE_W);
+        st.cfg.bar.titles = false;
+        let without_titles = islands(&st, &sh, &mut ctx, None).iter().find(|i| i.0 == Island::Apps).unwrap().1.w;
+        assert_eq!(with_titles - without_titles, bar::COUNT_TITLE_W, "only the multi-window app reserves count width");
     }
     #[test]
     fn knows_when_there_are_more_apps() {
