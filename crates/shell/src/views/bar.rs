@@ -1069,26 +1069,39 @@ pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
     }
 }
 
-/// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
-/// screen, and go when that is too little to read.
-pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
+/// Max characters shown for an app title next to its bar icon.
+pub const TITLE_CHARS: usize = 5;
+/// Compact width for a 5-character title slot (`title - 6.0` px text box).
+pub const TITLE_MAX: f32 = 54.0;
+/// Smallest readable title width before titles collapse to icons only.
+pub const TITLE_MIN: f32 = 36.0;
+
+/// Compact label shown next to an open app icon on the bar (at most 5 characters).
+pub fn short_title(name: &str) -> String {
+    name.trim().chars().take(TITLE_CHARS).collect::<String>().trim_end().to_string()
+}
+
+/// How wide each open app's title next to its icon is, sharing `room` left over on the bar.
+pub fn title_width(st: &State, shown: &[smooth_core::tasks::Task], room: f32) -> f32 {
     if !st.cfg.bar.titles || st.cfg.bar.edge.upright() {
-        return (0.0, 0.0);
+        return 0.0;
     }
-    let all = st.tasks_on(ctx.monitor);
-    let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
-    let each = ((ctx.w * 0.42 - all.len() as f32 * SLOT) / n.max(1.0)).min(130.0).floor();
-    if each < 44.0 {
-        (0.0, 0.0)
+    let open = shown.iter().filter(|t| !t.windows.is_empty()).count();
+    if open == 0 {
+        return 0.0;
+    }
+    let each = (room / open as f32).min(TITLE_MAX).floor();
+    if each < TITLE_MIN {
+        0.0
     } else {
-        (each, each * n)
+        each
     }
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
-    let title = titles(st, ctx).0;
+    let title = if st.cfg.bar.titles && !st.cfg.bar.edge.upright() { ctx.title } else { 0.0 };
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
     // Without the button there has to be another way to Start, and something else on the island.
@@ -1122,7 +1135,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.p.fill(line, 0.5, c.track);
             }
             if title > 0.0 {
-                ui.text(&name, rect(r.right() - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                let label = short_title(&name);
+                ui.text(&label, rect(r.right() - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
             }
             let alert = st.alert(t);
             let open = if t.windows.is_empty() || key != t.id { String::new() } else { comma().to_string() + &plural(t.windows.len() as u64, "window", "windows") };
@@ -1803,7 +1817,7 @@ mod tests {
             st.cfg.bar.desktops = look;
             let w = [0, 1, 2].map(|n| {
                 st.desks.shown = n;
-                size(&st, &sh, Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
+                size(&st, &sh, Ctx { apps: 4, title: 0.0, monitor: 0, w: 1920.0, h: 1080.0 }, Island::Desktops).0
             });
             assert!(w[0] == w[1] && w[1] == w[2], "{w:?}");
         }
@@ -1874,7 +1888,7 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         st.cfg.bar.recycle_bin = true;
         st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: i.to_string(), ..Default::default() }).collect();
-        let mut ctx = Ctx { apps: 0, monitor: 1, w: 900.0, h: 600.0 };
+        let mut ctx = Ctx { apps: 0, title: 0.0, monitor: 1, w: 900.0, h: 600.0 };
         let all = crate::layout::islands(&st, &sh, &mut ctx, None);
         assert!((4..40).contains(&ctx.apps) && all.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= ctx.w), "{} in {all:?}", ctx.apps);
         let wide = size(&st, &sh, ctx, Island::Apps).0;
@@ -1887,7 +1901,7 @@ mod tests {
         use super::*;
         use smooth_core::config::GpuShows;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 0, title: 0.0, monitor: 1, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.stats.gpus = vec![Gpu { celsius: Some(50.0), total: 8 << 30, ..Default::default() }];
         for shows in GpuShows::ALL {
@@ -1908,7 +1922,7 @@ mod tests {
     fn nothing_on_an_upright_bar_is_wider_than_the_bar() {
         use super::*;
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 4, title: 0.0, monitor: 0, w: 1920.0, h: 1080.0 };
         let mut st = State::new(Default::default(), plain());
         st.cfg.status.seconds = true;
         st.battery = Some(smooth_platform::power::Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None });
@@ -1969,7 +1983,7 @@ mod tests {
         assert_eq!(says(&st), "Recorder is listening");
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
-        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let ctx = Ctx { apps: 0, title: 0.0, monitor: 1, w: 1920.0, h: 1080.0 };
         st.cfg.status.date = smooth_core::config::DateShows::Off;
         st.cfg.status.hidden = vec![Symbol::Clock];
         let whole = size(&st, &sh, ctx, Island::Status).0;
@@ -1996,5 +2010,16 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn short_titles_keep_at_most_five_chars() {
+        use super::short_title;
+        assert_eq!(short_title("Google Chrome"), "Googl");
+        assert_eq!(short_title("Visual Studio Code"), "Visua");
+        assert_eq!(short_title("File Explorer"), "File");
+        assert_eq!(short_title("  Edge  "), "Edge");
+        assert_eq!(short_title("Trình duyệt"), "Trình");
+        assert_eq!(short_title("Cài đặt"), "Cài đ");
+        assert_eq!(short_title("   "), "");
     }
 }

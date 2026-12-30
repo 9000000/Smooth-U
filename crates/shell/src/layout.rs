@@ -3,7 +3,7 @@ use crate::state::{Pill, State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, Zone};
+use smooth_core::config::{AtRest, Bar, Corner, Edge, Island, StartButton, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -54,23 +54,30 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
+    let tasks = st.tasks_on(ctx.monitor);
+    let n = tasks.len();
+    let start_slot = if bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() { bar::SLOT } else { 0.0 };
+    let least = 10.0 + start_slot + if bar.recycle_bin { bar::SLOT } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
-    let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
-    loop {
+    let avail = loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + always, width - margin * 2.0 - others - titles);
+        let room = (width - margin * 2.0).floor() - others;
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
-            break;
+            break room.max(0.0);
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
         let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
-        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
+        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else {
+            break room.max(0.0);
+        };
         items.retain(|i| i.kind != out);
-    }
+    };
+    let shown = n.min(ctx.apps);
+    let icons_w = least + (shown + usize::from(shown < n)) as f32 * bar::SLOT;
+    ctx.title = bar::title_width(st, &tasks[..shown], (avail - icons_w).max(0.0));
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = long(*ctx, Island::Apps);
     }
@@ -153,7 +160,10 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 pub struct AppsAnchor {
     width: f32,
     tasks: usize,
+    open: usize,
+    titles: bool,
     slots: usize,
+    title: f32,
     order: Vec<Island>,
     position: u8,
     positions: std::collections::BTreeMap<Island, u8>,
@@ -161,11 +171,24 @@ pub struct AppsAnchor {
 }
 impl AppsAnchor {
     pub fn place(saved: &mut Option<Self>, st: &State, ctx: &mut Ctx, row: &mut Vec<(Island, Rect)>, grown: &mut Option<(Island, (f32, f32))>) {
-        let tasks = st.tasks_on(ctx.monitor).len();
+        let list = st.tasks_on(ctx.monitor);
+        let tasks = list.len();
+        let open = list.iter().filter(|t| !t.windows.is_empty()).count();
         let bar = &st.cfg.bar;
         let position = bar.position(Island::Apps);
-        if saved.as_ref().is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.position != position || a.order != bar.order) {
-            *saved = Some(Self { width: ctx.w, tasks, slots: ctx.apps, position, positions: bar.positions.clone(), order: bar.order.clone(), home: row.clone() });
+        if saved.as_ref().is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.open != open || a.titles != bar.titles || a.position != position || a.order != bar.order) {
+            *saved = Some(Self {
+                width: ctx.w,
+                tasks,
+                open,
+                titles: bar.titles,
+                slots: ctx.apps,
+                title: ctx.title,
+                position,
+                positions: bar.positions.clone(),
+                order: bar.order.clone(),
+                home: row.clone(),
+            });
         }
         let a = saved.as_mut().unwrap();
         // Manual sliders still reposition the neighbours while the dock stays locked.
@@ -180,6 +203,7 @@ impl AppsAnchor {
             a.positions.clone_from(&bar.positions);
         }
         ctx.apps = a.slots;
+        ctx.title = a.title;
         let Some(at) = row.iter().position(|p| p.0 == Island::Apps) else { return };
         let home = |i| a.home.iter().find(|p| p.0 == i).map(|p| p.1);
         let Some(apps) = home(Island::Apps) else { return };
@@ -234,7 +258,7 @@ impl AppsAnchor {
 fn locked_apps_keep_their_bounds() {
     let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
     st.cfg.bar.lock_apps = true;
-    let mut ctx = Ctx { w: 1500., h: 900., apps: 4, monitor: 1 };
+    let mut ctx = Ctx { w: 1500., h: 900., apps: 4, title: 0.0, monitor: 1 };
     let base = vec![(Island::Pill, rect(432., 849., 160., 40.)), (Island::Apps, rect(600., 849., 300., 40.)), (Island::Status, rect(908., 849., 180., 40.))];
     let mut saved = None;
     AppsAnchor::place(&mut saved, &st, &mut ctx, &mut base.clone(), &mut None);
@@ -380,7 +404,7 @@ mod tests {
     use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { apps: 0, title: 0.0, monitor: 0, w, h }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -768,11 +792,40 @@ mod tests {
             st.tasks = vec![smooth_core::tasks::Task { id: "a".into(), windows: (1..=n).collect(), pinned: true }];
             st.cfg.bar.titles = on;
             let all = islands(&st, &sh, &mut ctx, None);
-            (all.iter().find(|i| i.0 == Island::Apps).unwrap().1.w, ctx.apps)
+            (all.iter().find(|i| i.0 == Island::Apps).unwrap().1.w, ctx.apps, ctx.title)
         };
-        assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
-        assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
-        assert_eq!(wide(16, true), wide(16, false), "too many to read any");
+        assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (3.0 * bar::TITLE_MAX, 3));
+        // Even with all default widgets enabled and 10 open windows, compact titles stay readable.
+        let (w10_on, apps10, t10) = wide(10, true);
+        let (w10_off, _, _) = wide(10, false);
+        assert_eq!(apps10, 10);
+        assert!((bar::TITLE_MIN..=bar::TITLE_MAX).contains(&t10), "got title width {t10}");
+        assert_eq!(w10_on - w10_off, 10.0 * t10);
+        // When the bar truly fills up, titles drop cleanly without dropping icons.
+        assert_eq!(wide(24, true), wide(24, false), "too many to read any");
+    }
+    #[test]
+    fn titles_stay_visible_past_three_apps_while_bar_has_free_space() {
+        let sh = shared();
+        // Typical 1920x1080 @ 125%/150% DPI (1536 / 1280 logical px) with standard bar islands and 6 open + 4 pinned apps.
+        // Previously `ctx.w * 0.42` collapsed all titles once >3 apps were open despite huge empty bar room.
+        for (w, h) in [(1536.0, 864.0), (1280.0, 720.0)] {
+            for several in [smooth_core::config::Several::Next, smooth_core::config::Several::Show, smooth_core::config::Several::Apart] {
+                let (mut ctx, mut st) = screen(w, h);
+                st.cfg.bar.order = vec![Island::Tray, Island::Status, Island::Pill, Island::Apps, Island::ShowDesktop];
+                st.cfg.bar.several = several;
+                st.cfg.bar.titles = true;
+                st.tasks = (0..6)
+                    .map(|i| smooth_core::tasks::Task { id: format!("open{i}"), windows: vec![i + 1], pinned: true })
+                    .chain((0..4).map(|i| smooth_core::tasks::Task { id: format!("pin{i}"), windows: vec![], pinned: true }))
+                    .collect();
+                let all = islands(&st, &sh, &mut ctx, None);
+                assert_eq!(ctx.apps, 10, "all icons fit on {w} ({several:?})");
+                assert!(ctx.title >= bar::TITLE_MIN, "titles must remain visible for 6 open apps on {w} ({several:?}), got {}", ctx.title);
+                let margin = st.cfg.bar.distance;
+                assert!(all.iter().all(|(_, r)| r.x >= margin - 0.5 && r.right() <= w - margin + 0.5), "all islands stay in bounds on {w}: {all:?}");
+            }
+        }
     }
     #[test]
     fn knows_when_there_are_more_apps() {
