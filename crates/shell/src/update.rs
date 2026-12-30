@@ -17,8 +17,6 @@ use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WIND
 /// What came of looking for a new version.
 pub enum Answer {
     Newest(Release),
-    /// There is no release, or none this program could use.
-    Nothing,
     Silence,
 }
 
@@ -53,18 +51,32 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+pub fn unavailable() -> &'static str {
+    tr("GitHub does not answer")
+}
+
+fn latest(mut get: impl FnMut(&str) -> Option<String>) -> Option<Release> {
+    get(&format!("https://api.github.com/repos/{REPO}/releases/latest")).and_then(|s| release::read(&s))
+}
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
-            r => r.map(Some),
-        };
-        link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
-        }));
+        let mut missing = false;
+        let found = latest(|url| match web::get(url) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                missing |= url.starts_with("https://api.github.com/") && web::missing(&e);
+                None
+            }
+        })
+        .or_else(|| {
+            if !missing {
+                return None;
+            }
+            let b = gh(&[&format!("repos/{REPO}/releases/latest")])?;
+            release::read(std::str::from_utf8(&b).ok()?)
+        });
+        link.send(Msg::Release(found.map_or(Answer::Silence, Answer::Newest)));
     });
 }
 
@@ -76,26 +88,45 @@ pub fn fetch(link: &Link, r: Release) {
         link.send(Msg::Updated(done));
     });
 }
-fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
-    let mut told = 0;
-    let part = |n: usize| {
-        let p = (n as u64 * 100 / r.size.max(1)).min(100);
-        if p >= told + 2 {
-            told = p;
-            link.send(Msg::Fetched(p as f32 / 100.0));
-        }
-    };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
-        Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
-            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
-        }
-        b => b.map_err(|e| e.message())?,
-    };
-    if b.len() as u64 != r.size || sha256(&b) != r.sum {
-        return Err(tr("What arrived is not what was published").into());
+fn download(r: &Release, mut fetch: impl FnMut(&str) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    let bytes = fetch(&r.url).map_err(|_| unavailable().to_string())?;
+    if bytes.len() as u64 == r.size && sha256(&bytes) == r.sum {
+        Ok(bytes)
+    } else {
+        Err(tr("What arrived is not what was published").into())
     }
-    Ok(b)
+}
+fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
+    let mut missing = false;
+    let result = download(r, |url| {
+        let mut told = 0;
+        link.send(Msg::Fetched(0.));
+        web::fetch(url, r.size.min(LARGEST) as usize, |n| {
+            let p = (n as u64 * 100 / r.size.max(1)).min(99);
+            if p >= told + 2 {
+                told = p;
+                link.send(Msg::Fetched(p as f32 / 100.));
+            }
+        })
+        .map_err(|e| {
+            missing |= url == r.url && web::missing(&e);
+            e.message()
+        })
+    });
+    if result.is_err() && missing && !r.api.is_empty() {
+        if let Some(path) = r
+            .api
+            .strip_prefix("https://api.github.com/")
+            .filter(|path| path.strip_prefix(&format!("repos/{REPO}/releases/assets/")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        {
+            if let Some(b) = gh(&["-H", "Accept: application/octet-stream", path]) {
+                if b.len() as u64 == r.size && sha256(&b) == r.sum {
+                    return Ok(b);
+                }
+            }
+        }
+    }
+    result
 }
 
 fn replace(exe: &Path, bytes: &[u8], r: &Release) -> Result<(), String> {
@@ -195,6 +226,45 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 mod tests {
     use super::*;
     #[test]
+    fn github_only_release_and_checksum() {
+        let valid = b"known bytes".to_vec();
+        let sum = sha256(&valid);
+        let file = if cfg!(target_arch = "aarch64") { "Smooth-U-arm64.exe" } else { "Smooth-U.exe" };
+        let direct = serde_json::json!({
+            "tag_name": "v0.7.1",
+            "html_url": format!("https://github.com/{REPO}/releases/tag/v0.7.1"),
+            "body": "Release",
+            "assets": [{
+                "name": file,
+                "size": valid.len(),
+                "digest": format!("sha256:{sum}"),
+                "url": format!("https://api.github.com/repos/{REPO}/releases/assets/1"),
+                "browser_download_url": format!("https://github.com/{REPO}/releases/download/v0.7.1/{file}"),
+            }]
+        })
+        .to_string();
+        let mut urls = vec![];
+        let github = latest(|url| {
+            urls.push(url.to_string());
+            Some(direct.clone())
+        })
+        .unwrap();
+        assert_eq!(urls, [format!("https://api.github.com/repos/{REPO}/releases/latest")]);
+        assert!(!github.mirrored);
+        assert_eq!(github.sum, sum);
+        assert!(latest(|_| Some("bad response".into())).is_none());
+        assert!(latest(|_| None).is_none());
+        assert_eq!(
+            download(&github, |url| {
+                assert_eq!(url, github.url);
+                Ok(valid.clone())
+            }),
+            Ok(valid.clone())
+        );
+        assert!(download(&github, |_| Ok(vec![1; valid.len()])).is_err());
+        assert!(download(&github, |_| Err("timeout".into())).is_err());
+    }
+    #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
         assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
@@ -224,7 +294,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r = Release { mirrored: false, version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

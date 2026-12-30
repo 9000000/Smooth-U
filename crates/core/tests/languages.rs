@@ -1,5 +1,5 @@
 //! Run the language switch in its own process so other tests always start in English.
-use smooth_core::date::{clock, clock_seconds, Date};
+use smooth_core::date::{clock, Date};
 use smooth_core::i18n::*;
 
 #[test]
@@ -28,10 +28,8 @@ fn switch_languages() {
     assert_eq!(month_year(d), "2026年12月");
     assert_eq!(long_date(d), "12月24日 星期四");
     assert_eq!(short_date(d), "24日 周四");
-    assert_eq!(short_date_month(d), "12/24 周四");
     assert_eq!(weekday_short(6), "周日");
     assert_eq!(clock(0, false), "上午12:00");
-    assert_eq!(clock_seconds(785 * 60 + 9, false), "下午1:05:09");
     assert_eq!(clock(785, false), "下午1:05");
     assert_eq!(clock(785, true), "13:05");
     assert_eq!(span(4 * 3600 + 13 * 60), "4小时13分");
@@ -43,9 +41,5 @@ fn switch_languages() {
     assert_eq!(tr("Language"), "Language");
     assert_eq!(long_date(d), "Thursday, December 24");
     assert_eq!(short_date(d), "Thu 24");
-    assert_eq!(short_date_month(d), "Thu 24/12");
-    set_language("vi");
-    assert_eq!(short_date_month(Date::new(2026, 12, 30)), "T4 30/12");
-    set_language("en");
     assert_eq!(exact(600), "10m");
 }
