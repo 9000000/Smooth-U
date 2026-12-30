@@ -428,6 +428,8 @@ pub struct App {
     told: Option<String>,
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: Option<tray::Hover>,
+    /// Keeps hover tooltips and previews switching rapidly while scanning across adjacent icons.
+    pub hover_warm_until: Option<Instant>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -618,6 +620,7 @@ impl App {
             told: None,
             tray_click: None,
             tray_hover: None,
+            hover_warm_until: None,
             starting: vec![],
             switch_all: vec![],
             recent: vec![],
@@ -3328,6 +3331,7 @@ impl App {
             self.st.fonts = self.gfx.shared.families();
         }
         self.shown.tip = None;
+        self.hover_warm_until = None;
         self.cancel(Tick::Tip);
         self.show_focus(None);
         match what {

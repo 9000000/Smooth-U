@@ -453,7 +453,7 @@ impl App {
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
         match peek_change(self.peeked, self.peek_target().map(|t| t.0), self.peek_panel_hovered()) {
-            Peek::Wait => self.after(Tick::Peek, 400),
+            Peek::Wait => self.after(Tick::Peek, PEEK_DELAY_MS),
             Peek::Switch => self.peek_now(),
             Peek::End => self.end_peek(),
             // Between two previews the last one stays.
@@ -588,11 +588,14 @@ impl App {
 
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
-        self.hide_tip();
+        let now = Instant::now();
+        let tip_shown = self.shown.tip.is_some();
+        let warm = tip_shown || self.soft || self.hover_warm_until.is_some_and(|until| now < until);
         if self.dropping {
+            self.hide_tip();
             let to = hit.zip(spot).and_then(|((w, slot, _), s)| reach(&self.st, self.screens[self.index(w)?].m.id, slot, &s.0));
             if to.is_some() {
-                self.after(Tick::Tip, 450);
+                self.after(Tick::Tip, DROP_DELAY_MS);
             }
             return;
         }
@@ -602,8 +605,19 @@ impl App {
             Some((Act::App(id), _)) => hit.filter(|h| matches!(h.1, Slot::Bar(_))).and_then(|h| self.index(h.0)).filter(|n| self.st.previewed(id, self.screens[*n].m.id)).map(|_| id.clone()),
             _ => None,
         };
+        let has_tip = windows.is_none() && spot.as_ref().is_some_and(|s| s.1.as_deref().is_some_and(|t| !t.is_empty()));
+        // Keep the visible tooltip alive while sliding directly to another tooltip so it glides smoothly.
+        let glide_tip = tip_shown && has_tip && (self.soft || self.shown.panel.is_none() || matches!(hit, Some((_, Slot::Pop | Slot::Sheet, _))));
+        if glide_tip {
+            self.cancel(Tick::Tip);
+        } else {
+            if tip_shown {
+                self.hover_warm_until = Some(now + Duration::from_millis(WARM_WINDOW_MS));
+            }
+            self.hide_tip();
+        }
         // The pictures of its windows are what one points at an app for.
-        let rest = if calling { 1000 } else { [450, 250][windows.is_some() as usize] };
+        let rest = hover_delay(calling, warm, windows.is_some());
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
@@ -611,18 +625,18 @@ impl App {
                 // From one app to the next without waiting.
                 (Some(_), Some(What::Windows(_))) => {
                     self.cancel(Tick::Unhover);
-                    self.after(Tick::Tip, 60);
+                    self.after(Tick::Tip, WARM_SWITCH_MS);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
             }
-            if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
+            if has_tip {
                 self.after(Tick::Tip, rest);
             }
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
-            self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+            self.after(Tick::Tip, if warm { WARM_SWITCH_MS } else { TIP_DELAY_MS });
+        } else if windows.is_some() && self.shown.panel.is_none() || has_tip {
             self.after(Tick::Tip, rest);
         }
     }
@@ -675,12 +689,14 @@ impl App {
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.previewed(id, mon) {
                 if self.soft || self.shown.panel.is_none() {
+                    self.hover_warm_until = Some(Instant::now() + Duration::from_millis(WARM_WINDOW_MS));
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
                 return;
             }
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
+            self.hover_warm_until = Some(Instant::now() + Duration::from_millis(WARM_WINDOW_MS));
             return self.open_soft(What::Shot, mon, r);
         }
         if let Act::Tray(i) = s.act {
@@ -692,10 +708,12 @@ impl App {
                 return;
             }
             if hover.open() {
+                self.hide_tip();
                 self.after(Tick::Tip, TRAY_POPUP_MS);
                 return;
             }
             if hover.popup_visible() {
+                self.hide_tip();
                 return;
             }
             self.after(Tick::TrayTip, TRAY_LATE_MS);
@@ -712,6 +730,7 @@ impl App {
             if self.soft && slot != Slot::Pop {
                 self.close(false);
             }
+            self.hover_warm_until = Some(Instant::now() + Duration::from_millis(WARM_WINDOW_MS));
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
             self.dirty |= topic::VIEW;
         }
@@ -727,6 +746,7 @@ impl App {
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         self.point(n, Some((x, y)));
+        self.hover_warm_until = None;
         self.hide_tip();
         self.stop_tray_hover();
         self.end_peek();
@@ -2544,14 +2564,44 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     }
 }
 
+const TIP_DELAY_MS: u64 = 140;
+const PREVIEW_DELAY_MS: u64 = 110;
+const WARM_SWITCH_MS: u64 = 30;
+const CALLING_DELAY_MS: u64 = 350;
+const PEEK_DELAY_MS: u64 = 200;
+const DROP_DELAY_MS: u64 = 450;
+const WARM_WINDOW_MS: u64 = 300;
 const TRAY_CROSS_MS: u64 = 260;
 const TRAY_CHECK_MS: u64 = 120;
-const TRAY_POPUP_MS: u64 = 180;
+const TRAY_POPUP_MS: u64 = 120;
 const TRAY_LATE_MS: u64 = 500;
+
+fn hover_delay(calling: bool, warm: bool, windows: bool) -> u64 {
+    if calling {
+        CALLING_DELAY_MS
+    } else if warm {
+        WARM_SWITCH_MS
+    } else if windows {
+        PREVIEW_DELAY_MS
+    } else {
+        TIP_DELAY_MS
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_delays_are_snappy_and_warm_switches_fast() {
+        assert_eq!(hover_delay(false, false, false), TIP_DELAY_MS);
+        assert_eq!(hover_delay(false, false, true), PREVIEW_DELAY_MS);
+        assert_eq!(hover_delay(false, true, false), WARM_SWITCH_MS);
+        assert_eq!(hover_delay(false, true, true), WARM_SWITCH_MS);
+        assert_eq!(hover_delay(true, false, false), CALLING_DELAY_MS);
+        assert_eq!(hover_delay(true, true, true), CALLING_DELAY_MS);
+        assert!(hover_delay(false, true, false) < hover_delay(false, false, true) && hover_delay(false, false, true) < hover_delay(false, false, false));
+    }
 
     #[test]
     fn a_whole_window_shows_after_a_rest_and_changes_at_once() {
