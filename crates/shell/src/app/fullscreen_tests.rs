@@ -18,7 +18,7 @@ struct RestoreFocus(isize, u32);
 impl Drop for RestoreFocus {
     fn drop(&mut self) {
         if self.1 != 0 && wins::pid(util::hwnd(self.0)) == self.1 {
-            wins::front(self.0);
+            let _ = wins::front(self.0);
             std::thread::sleep(Duration::from_millis(60));
             println!("previous foreground restored: {}", wins::foreground() == self.0);
         }
@@ -75,13 +75,14 @@ fn borderless_start() -> Result<()> {
     let screen = &app.screens[0];
     let (show, input, m) = (screen.show, screen.input, screen.m.clone());
     let (x, y, w, height) = screen.input_bounds;
+    let show_bounds = win::bounds(show).unwrap();
     win::place(show, m.x, m.y, m.w / 2, m.h);
     win::place(input, m.x, m.y, 8, 8);
     app.event(Ev::Resumed);
     assert!(app.waiting(Tick::Display) && app.waiting(Tick::LiveBackdrop));
     app.tick(Tick::Display);
     assert_eq!(app.screens[0].show, show);
-    assert!(!win::restore_bounds(show, (m.x, m.y, m.w, m.h)));
+    assert!(!win::restore_bounds(show, show_bounds));
     assert!(!win::restore_bounds(input, (m.x + x, m.y + y, w, height)));
     println!("restored display and hit region on unchanged monitor after simulated resume");
     app.st.cfg.general.replace_taskbar = false;
@@ -106,7 +107,7 @@ fn borderless_start() -> Result<()> {
     };
     let input = app.screens[0].input;
     let pt = POINT { x: app.screens[0].m.x + 15, y: app.screens[0].m.y + 15 };
-    wins::front(h);
+    let _ = wins::front(h);
     std::thread::sleep(Duration::from_millis(60));
     app.st.cfg.games.exes.push(std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned());
     for mode in ["outside click", "escape", "win"] {
