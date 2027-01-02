@@ -1078,3 +1078,6 @@ Show all tray icons = सभी ट्रे आइकन दिखाएँ
 Keep every tray icon on the bar instead of under the arrow = तीर के नीचे छिपाने के बजाय सभी आइकन बार पर रखें
 Hidden tray = छिपी हुई ट्रे
 Where to show the keyboard switcher = कीबोर्ड स्विचर कहाँ दिखाएँ
+Bar size = बार का आकार
+Transparency = पारदर्शिता
+How see-through the glass background is = कांच की पृष्ठभूमि कितनी पारदर्शी है

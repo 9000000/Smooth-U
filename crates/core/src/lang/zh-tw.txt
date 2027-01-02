@@ -1081,3 +1081,6 @@ Show all tray icons = 顯示所有系統匣圖示
 Keep every tray icon on the bar instead of under the arrow = 將所有系統匣圖示直接顯示在列上，而非收進箭頭裡
 Hidden tray = 隱藏系統匣
 Where to show the keyboard switcher = 輸入法切換器的顯示位置
+Bar size = 應用列大小
+Transparency = 透明度
+How see-through the glass background is = 玻璃背景的透明程度

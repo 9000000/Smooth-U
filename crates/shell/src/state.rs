@@ -223,6 +223,7 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Tint,
+    Transparency,
     Knob(smooth_core::knob::Knob),
     Wheel(smooth_core::scroll::Dial),
     Shadows,
@@ -841,8 +842,6 @@ pub struct State {
     pub displays: Vec<Display>,
     /// The one the settings are changed for, if not for all of them.
     pub only: Option<String>,
-    /// Where the slider for the size is, until everything is that large.
-    pub size: Option<f32>,
     /// The only screen that tells about the newest notification or code; none if all of them do.
     pub told_on: Option<isize>,
     pub claude_ready: bool,
@@ -1031,7 +1030,6 @@ impl State {
             bars: vec![],
             displays: vec![],
             only: None,
-            size: None,
             told_on: None,
             claude_ready: false,
             autostart: crate::install::Startup::Off,

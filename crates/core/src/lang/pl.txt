@@ -1081,3 +1081,6 @@ Show all tray icons = Pokaż wszystkie ikony zasobnika
 Keep every tray icon on the bar instead of under the arrow = Pokazuj wszystkie ikony na pasku zamiast pod strzałką
 Hidden tray = Ukryty zasobnik
 Where to show the keyboard switcher = Gdzie pokazać przełącznik klawiatury
+Bar size = Rozmiar paska
+Transparency = Przezroczystość
+How see-through the glass background is = Jak bardzo przezroczyste jest tło szkła

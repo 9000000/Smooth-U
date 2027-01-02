@@ -1085,3 +1085,6 @@ Show all tray icons = Прикажи све иконе у траци
 Keep every tray icon on the bar instead of under the arrow = Држи све иконе на траци уместо испод стрелице
 Hidden tray = Скривена трака
 Where to show the keyboard switcher = Где приказати бирач тастатуре
+Bar size = Величина траке
+Transparency = Прозирност
+How see-through the glass background is = Колико је прозирна позадина стакла

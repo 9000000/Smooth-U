@@ -1084,3 +1084,6 @@ Show all tray icons = Rādīt visas teknes ikonas
 Keep every tray icon on the bar instead of under the arrow = Turēt visas ikonas joslā, nevis zem bultiņas
 Hidden tray = Slēptā tekne
 Where to show the keyboard switcher = Kur rādīt tastatūras pārslēdzēju
+Bar size = Joslas izmērs
+Transparency = Caurspīdīgums
+How see-through the glass background is = Cik caurspīdīgs ir stikla fons

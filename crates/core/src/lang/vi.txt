@@ -1085,3 +1085,6 @@ Show all tray icons = Hiện tất cả biểu tượng khay
 Keep every tray icon on the bar instead of under the arrow = Đặt mọi biểu tượng khay lên thanh thay vì gom vào mũi tên
 Hidden tray = Khay ẩn
 Where to show the keyboard switcher = Vị trí hiển thị bộ chọn bàn phím
+Bar size = Kích thước thanh ứng dụng
+Transparency = Độ trong suốt
+How see-through the glass background is = Độ trong suốt của nền kính

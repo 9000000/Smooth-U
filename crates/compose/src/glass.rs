@@ -75,6 +75,8 @@ pub struct GlassStyle {
     pub liquid: Option<Liquid>,
     pub wall: Option<Rc<Bitmap>>,
     pub flex: f32,
+    /// How opaque the glass surface itself is (0.0 = fully transparent background, 1.0 = default).
+    pub opacity: f32,
     pub fade: Duration,
     /// None at all, if nobody wants one.
     shadow: Option<CompositionNineGridBrush>,
@@ -116,7 +118,7 @@ impl GlassStyle {
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
         let drop = (reach * 0.18).round();
-        Ok(GlassStyle { scale, liquid: None, flex: 1., wall: None, fade: Duration::ZERO, backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
+        Ok(GlassStyle { scale, liquid: None, flex: 1., opacity: 1.0, wall: None, fade: Duration::ZERO, backdrop, shadow, shadow_reach: reach, shadow_drop: (way.0 * drop, way.1 * drop) })
     }
 }
 
@@ -179,6 +181,7 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     bare: Cell<bool>,
+    surface_opacity: Cell<f32>,
     lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
@@ -202,6 +205,8 @@ impl Glass {
         props.InsertScalar(h!("k"), 1.0)?;
         props.InsertVector2(h!("goal"), Vector2::default())?;
         props.InsertScalar(h!("f"), 0.0)?;
+        props.InsertScalar(h!("surfaceOpacity"), 1.0)?;
+        props.InsertScalar(h!("bare"), 1.0)?;
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
             let x = c.CreateExpressionAnimationWithExpression(e)?;
             x.SetReferenceParameter(h!("g"), &props)?;
@@ -263,6 +268,7 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             bare: Cell::new(false),
+            surface_opacity: Cell::new(1.0),
             lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
@@ -301,6 +307,29 @@ impl Glass {
             self.shadow_tuning.set(next);
         }
         Ok(())
+    }
+
+    /// Adjust how opaque the glass surface background is (0.0 = fully transparent, 1.0 = default).
+    /// Text and icons in `own.content` and `own.above` stay unaffected.
+    pub fn set_opacity(&self, opacity: f32) -> Result<()> {
+        let alpha = opacity.clamp(0.0, 1.0);
+        self.surface_opacity.set(alpha);
+        self.props.InsertScalar(h!("surfaceOpacity"), alpha)?;
+        if !self.bare.get() {
+            self.apply_chrome_opacity(alpha)?;
+        }
+        Ok(())
+    }
+
+    fn apply_chrome_opacity(&self, alpha: f32) -> Result<()> {
+        let mut parts: Vec<Visual> = vec![self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        if let Some(f) = &*self.frost.borrow() {
+            parts.push(f.cast()?);
+        }
+        if let Some(l) = &*self.lens.borrow() {
+            parts.push(l.visual.cast()?);
+        }
+        parts.iter().try_for_each(|v| fade(v, None, alpha, Duration::ZERO, Duration::ZERO))
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
@@ -404,6 +433,11 @@ impl Glass {
         line.SetStrokeBrush(&rim)?;
         line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
 
+        let alpha = s.opacity.clamp(0.0, 1.0);
+        self.surface_opacity.set(alpha);
+        self.props.InsertScalar(h!("surfaceOpacity"), alpha)?;
+        self.apply_chrome_opacity(if self.bare.get() { 0.0 } else { alpha })?;
+
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
         self.shadow.SetBrush(shadow)?;
         let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
@@ -416,7 +450,7 @@ impl Glass {
         let k = format!("Max(0.25, Min(g.r, Min(g.w,g.h) / 2) / {corner})");
         self.shadow.StartAnimation(h!("Scale.XY"), &expr(&HSTRING::from(format!("Vector2(1,1) * {k}")))?)?;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r} * {k} + g.shadowX, g.py - g.h * g.ay - {r} * {k} + g.shadowY, 0)")))?)?;
-        self.shadow.StartAnimation(h!("Opacity"), &expr(&HSTRING::from(format!("g.shadowOpacity * Min(1, 1.35 / {k})")))?)?;
+        self.shadow.StartAnimation(h!("Opacity"), &expr(&HSTRING::from(format!("g.bare * g.shadowOpacity * g.surfaceOpacity * Min(1, 1.35 / {k})")))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w,g.h) * (1 / {k}) + Vector2({0},{0})", r * 2.0)))?)
     }
 
@@ -561,8 +595,26 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
-        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+        let bare_val = if on { 0.0 } else { 1.0 };
+        if time.is_zero() {
+            self.props.InsertScalar(h!("bare"), bare_val)?;
+            put(&self.props, h!("bare"), bare_val)?;
+        } else {
+            let c = &self.gfx.compositor;
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrameWithEasingFunction(1.0, bare_val, &ease(c)?)?;
+            a.SetDuration(span(time))?;
+            self.props.StartAnimation(h!("bare"), &a)?;
+        }
+        let target = if on { 0.0 } else { self.surface_opacity.get() };
+        let mut parts: Vec<Visual> = vec![self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        if let Some(f) = &*self.frost.borrow() {
+            parts.push(f.cast()?);
+        }
+        if let Some(l) = &*self.lens.borrow() {
+            parts.push(l.visual.cast()?);
+        }
+        parts.iter().try_for_each(|v| fade(v, None, target, time, Duration::ZERO))
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {

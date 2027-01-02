@@ -355,7 +355,10 @@ impl List<'_, '_, '_> {
     }
     /// A slider with the number it stands for.
     fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
-        let Some(q) = self.row(title, "", 250.0) else { return };
+        self.amount_sub(title, "", label, at, slide);
+    }
+    fn amount_sub(&mut self, title: &str, sub: &str, label: &str, at: f32, slide: Slide) {
+        let Some(q) = self.row(title, sub, 250.0) else { return };
         self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
         let color = self.ui.c.text;
         self.ui.right(label, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
@@ -478,7 +481,6 @@ fn keys_of(p: Page) -> &'static [&'static str] {
     match p {
         Page::General => &[
             "general.language",
-            "general.size",
             "general.clock",
             "general.week",
             "general.calendar",
@@ -502,6 +504,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.glass_border",
             "look.glass",
             "look.tint",
+            "look.transparency",
             "look.shadows",
             "look.corners",
             "look.border",
@@ -515,6 +518,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.album_colour",
         ],
         Page::Bar => &[
+            "general.size",
             "bar.edge",
             "bar.positions",
             "bar.tray_preview",
@@ -714,8 +718,6 @@ fn general(l: &mut List) {
     let widest = all.iter().map(|l| l.name()).chain([tr("Auto")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
     l.select(tr("Language"), "", label, widest, Menu::Language);
     l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
-    let size = st.size.unwrap_or(cfg.general.size);
-    l.amount(tr("Size"), &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
     let [monday, saturday, sunday] = [0, 5, 6].map(|w| capital(weekday_alone(w)));
     l.pick(tr("First day of the week"), "", picks!(cfg.general.week, general.week; tr("Automatic") => Week::Auto, &monday => Week::Monday, &saturday => Week::Saturday, &sunday => Week::Sunday));
@@ -775,6 +777,7 @@ fn look(l: &mut List) {
             let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
             l.ui.slider(r, cfg.look.tint / Look::THICKEST, None, tr("Tint"), Slide::Tint);
         }
+        l.amount_sub(tr("Transparency"), tr("How see-through the glass background is"), &percent(cfg.look.transparency), cfg.look.transparency / 100.0, Slide::Transparency);
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
     if cfg.look.glass == Glass::Liquid {
@@ -873,6 +876,8 @@ fn bar(l: &mut List) {
     }
     l.section(tr("Position"));
     l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Left") => Edge::Left, tr("Right") => Edge::Right));
+    let size = cfg.general.size;
+    l.amount(tr("Bar size"), &percent(size), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
     l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     if cfg.bar.all_screens {

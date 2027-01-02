@@ -1085,3 +1085,6 @@ Show all tray icons = Prikaži sve ikone u traci
 Keep every tray icon on the bar instead of under the arrow = Drži sve ikone na traci umjesto ispod strelice
 Hidden tray = Skrivena traka
 Where to show the keyboard switcher = Gdje prikazati birač tipkovnice
+Bar size = Veličina trake
+Transparency = Prozirnost
+How see-through the glass background is = Koliko je prozirna pozadina stakla

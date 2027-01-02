@@ -1083,3 +1083,6 @@ Show all tray icons = Näytä kaikki ilmaisinalueen kuvakkeet
 Keep every tray icon on the bar instead of under the arrow = Pidä kaikki kuvakkeet palkissa nuolen sijaan
 Hidden tray = Piilotettu alue
 Where to show the keyboard switcher = Missä näppäimistön vaihtaja näytetään
+Bar size = Palkin koko
+Transparency = Läpinäkyvyys
+How see-through the glass background is = Kuinka läpinäkyvä lasitausta on

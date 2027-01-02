@@ -1083,3 +1083,6 @@ Show all tray icons = Vis alle systemstatusikoner
 Keep every tray icon on the bar instead of under the arrow = Hold alle ikoner på linjen i stedet for under pilen
 Hidden tray = Skjult skuff
 Where to show the keyboard switcher = Hvor tastaturvelgeren skal vises
+Bar size = Størrelse på linjen
+Transparency = Gjennomsiktighet
+How see-through the glass background is = Hvor gjennomsiktig glassbakgrunnen er

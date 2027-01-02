@@ -1086,3 +1086,6 @@ Show all tray icons = Mostra totes les icones de la safata
 Keep every tray icon on the bar instead of under the arrow = Mantén totes les icones a la barra en lloc de sota la fletxa
 Hidden tray = Safata oculta
 Where to show the keyboard switcher = On mostrar el selector de teclat
+Bar size = Mida de la barra
+Transparency = Transparència
+How see-through the glass background is = Com de transparent és el fons del vidre

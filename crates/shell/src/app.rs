@@ -1332,12 +1332,10 @@ impl App {
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
-            // Everything is built anew for another size, which would pull a slider from under the pointer.
+            // Wait until the user lets go of the slider before updating reserved work area.
             Tick::Settled if matches!(self.grab, crate::input::Grab::Slide(..)) => self.after(Tick::Settled, 300),
             Tick::Settled => {
-                if let Some(size) = self.st.size.take() {
-                    self.set(|c| c.general.size = size);
-                }
+                self.sync_icon_size();
                 self.reserve();
                 self.look_around();
             }
@@ -2485,12 +2483,7 @@ impl App {
         self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
         // The one that told may be gone.
         self.st.told_on = None;
-        let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
-        if crate::icons::SIZE.swap(px, Relaxed) != px {
-            self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
-            self.icon_retries.clear();
-            self.cancel(Tick::Icons);
-        }
+        self.sync_icon_size();
         self.restyle();
         // Both take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
@@ -3104,10 +3097,19 @@ impl App {
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer())
     }
+    fn sync_icon_size(&mut self) {
+        let px = if self.screens.iter().any(|s| s.scale.max(s.bar_scale(&self.st)) > 1.55) { 96 } else { 64 };
+        if crate::icons::SIZE.swap(px, Relaxed) != px {
+            self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+            self.icon_retries.clear();
+            self.cancel(Tick::Icons);
+            self.dirty |= topic::ICONS;
+        }
+    }
     fn near(&self, s: &Overlay) -> bool {
         // The pill of an upright bar can be much deeper than the others.
         let on_it = s.edge.upright() && matches!(self.hover, Some((w, Slot::Bar(_), _)) if w == s.input);
-        on_it || self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
+        on_it || self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.bar_scale(&self.st))
     }
 
     fn power(&mut self) -> bool {
@@ -3255,7 +3257,7 @@ impl App {
             let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
             let Some(bar) = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))) else { return Some(s.anchor(&self.st)) };
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
-            Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
+            Some(button.map_or(bar.rect, |b| bar.to_screen(b.r)))
         });
         if self.game && matches!(what, What::Start | What::Switcher) {
             if let Some(screen) = self.screens.iter_mut().find(|s| s.m.id == monitor) {
@@ -4148,7 +4150,8 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
-        // Optical controls only change shader constants. Keep the capture and swap chains.
+        // Optical controls and glass transparency only touch compositor properties. Keep the capture and swap chains.
+        was.look.transparency = now.look.transparency;
         was.look.glass_refraction = now.look.glass_refraction;
         was.look.glass_depth = now.look.glass_depth;
         was.look.glass_dispersion = now.look.glass_dispersion;
@@ -4161,6 +4164,7 @@ impl App {
             self.dirty |= topic::VIEW;
             for screen in &mut self.screens {
                 screen.tune(&now.look);
+                screen.set_opacity(&self.st);
             }
             return;
         }
@@ -4186,7 +4190,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
+        if was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -4456,7 +4460,7 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
 
 /// Whether the bar needs more or less room now, apart from what `take_over` and `start_over` see to.
 fn other_room(was: &Config, now: &Config) -> bool {
-    was.bar.distance != now.bar.distance
+    was.bar.distance != now.bar.distance || was.general.size != now.general.size
 }
 
 /// Whether a change is about keys that are taken, and nothing else `take_over` sees to.
@@ -4716,6 +4720,8 @@ mod tests {
         was.bar.distance = 24.0;
         let now = was.reset(&["bar.distance"]);
         assert!(other_room(&was, &now) && other_room(&now, &was));
+        let bigger = was.with("general.size=130").unwrap();
+        assert!(other_room(&was, &bigger) && other_room(&bigger, &was));
         assert!(!other_room(&was, &was.with("bar.magnify=false").unwrap()));
     }
 

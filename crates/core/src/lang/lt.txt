@@ -1084,3 +1084,6 @@ Show all tray icons = Rodyti visas dėklo piktogramas
 Keep every tray icon on the bar instead of under the arrow = Laikyti visas piktogramas juostoje, o ne po rodykle
 Hidden tray = Paslėptas dėklas
 Where to show the keyboard switcher = Kur rodyti klaviatūros perjungiklį
+Bar size = Juostos dydis
+Transparency = Skaidrumas
+How see-through the glass background is = Kiek skaidrus stiklo fonas

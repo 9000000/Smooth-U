@@ -1082,3 +1082,6 @@ Show all tray icons = Vis alle bakkeikoner
 Keep every tray icon on the bar instead of under the arrow = Behold alle ikoner på linjen i stedet for under pilen
 Hidden tray = Skjult bakke
 Where to show the keyboard switcher = Hvor tastaturskifteren skal vises
+Bar size = Størrelse på linjen
+Transparency = Gennemsigtighed
+How see-through the glass background is = Hvor gennemsigtig glasbaggrunden er

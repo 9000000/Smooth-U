@@ -1083,3 +1083,6 @@ Show all tray icons = แสดงไอคอนถาดระบบทั้�
 Keep every tray icon on the bar instead of under the arrow = แสดงไอคอนทั้งหมดบนแถบแทนการซ่อนไว้ใต้ลูกศร
 Hidden tray = ถาดที่ซ่อนอยู่
 Where to show the keyboard switcher = ตำแหน่งที่แสดงตัวสลับแป้นพิมพ์
+Bar size = ขนาดแถบ
+Transparency = ความโปร่งใส
+How see-through the glass background is = ระดับความโปร่งใสของพื้นหลังกระจก

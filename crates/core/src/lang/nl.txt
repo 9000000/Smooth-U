@@ -1083,3 +1083,6 @@ Show all tray icons = Alle systeemvakpictogrammen tonen
 Keep every tray icon on the bar instead of under the arrow = Houd alle pictogrammen op de balk in plaats van onder de pijl
 Hidden tray = Verborgen vak
 Where to show the keyboard switcher = Waar de toetsenbordkiezer wordt getoond
+Bar size = Grootte van de balk
+Transparency = Transparantie
+How see-through the glass background is = Hoe doorzichtig de glasachtergrond is

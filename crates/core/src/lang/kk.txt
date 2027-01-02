@@ -1083,3 +1083,6 @@ Show all tray icons = Барлық трей белгішелерін көрсе�
 Keep every tray icon on the bar instead of under the arrow = Барлық белгішелерді көрсеткінің астына жасырмай, панельде ұстау
 Hidden tray = Жасырын трей
 Where to show the keyboard switcher = Пернетақта ауыстырғышын қайда көрсету
+Bar size = Жолақ өлшемі
+Transparency = Мөлдірлік
+How see-through the glass background is = Шыны фонының мөлдірлік деңгейі

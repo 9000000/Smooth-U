@@ -28,6 +28,8 @@ pub struct Cx<'a> {
     pub motion: Motion,
     pub ctx: Ctx,
     pub scale: f32,
+    /// Ratio of `scale` to the overlay's screen scale (`bar_factor` for bar surfaces, `1.0` for panels).
+    pub ratio: f32,
 }
 
 const TILE: f32 = 480.0;
@@ -1224,8 +1226,20 @@ pub struct Surface {
     pub glass: Glass,
     pub page: Page,
     old: Vec<(Page, Instant)>,
-    /// Where it is or is heading, in units of the interface.
+    /// Where it is or is heading, in units of the screen.
     pub rect: Rect,
+    /// Painting scale of `page` (`bar_scale` for bar surfaces, monitor DPI for panels).
+    pub scale: f32,
+    /// Ratio of `scale` to the screen's scale (`bar_factor` for bar surfaces, `1.0` for panels).
+    pub ratio: f32,
+}
+
+fn page_rect_at(r: Rect, ratio: f32) -> Rect {
+    if (ratio - 1.0).abs() < f32::EPSILON {
+        r
+    } else {
+        rect(r.x / ratio, r.y / ratio, r.w / ratio, r.h / ratio)
+    }
 }
 
 impl Surface {
@@ -1237,13 +1251,39 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface {
+            what: what.clone(),
+            key: views::key(cx.st, what, cx.ctx.monitor),
+            swapped: false,
+            page: Page::new(cx, &glass)?,
+            glass,
+            old: vec![],
+            rect: r,
+            scale: cx.scale,
+            ratio: cx.ratio,
+        };
+        let pr = page_rect_at(r, cx.ratio);
         s.glass.move_to(s.shape(cx, r), None)?;
-        s.page.paint(cx, &s.glass, what, r, false)?;
+        s.page.paint(cx, &s.glass, what, pr, false)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, (r.w, r.h)) * cx.scale }
+        let pr = page_rect_at(r, cx.ratio);
+        Shape { rect: px(pr, cx.scale), radius: views::radius(cx.st, &self.what, (pr.w, pr.h)) * cx.scale }
+    }
+    /// Physical shape matching `self.rect`, `self.scale`, and `self.ratio`.
+    pub fn shape_for(&self, st: &State) -> Shape {
+        let pr = page_rect_at(self.rect, self.ratio);
+        Shape { rect: px(pr, self.scale), radius: views::radius(st, &self.what, (pr.w, pr.h)) * self.scale }
+    }
+    /// Size of this surface in its own page units.
+    pub fn page_size(&self) -> (f32, f32) {
+        (self.rect.w / self.ratio, self.rect.h / self.ratio)
+    }
+    /// Convert a rectangle in page units to screen units.
+    pub fn to_screen(&self, r: Rect) -> Rect {
+        let k = self.ratio;
+        rect(r.x * k + self.rect.x, r.y * k + self.rect.y, r.w * k, r.h * k)
     }
     /// Find the icon on the current page, including its scroll offset and monitor scale.
     pub fn folder_icon(&self, id: u32, scale: f32) -> Option<Shape> {
@@ -1251,7 +1291,7 @@ impl Surface {
         let index = body.out.spots.iter().position(|s| matches!(s.act, Act::StartTile(Tile::Folder(f)) if f == id))?;
         let at = Place::Body(index);
         let icon = views::start::tile_icon(self.page.place(at)?);
-        self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * scale })
+        self.page.in_view(at, icon).then(|| Shape { rect: px(self.to_screen(icon), scale), radius: views::start::FOLDER_RADIUS * self.scale })
     }
     pub fn unfold(&self, cx: &Cx, icon: Option<Shape>) -> Result<()> {
         if self.glass.leaving() {
@@ -1286,13 +1326,18 @@ impl Surface {
         if change == views::Change::InPlace && other && !stays && !views::flows(&self.what, what) {
             change = views::Change::Page;
         }
+        let rescaled = (self.scale - cx.scale).abs() > f32::EPSILON || (self.ratio - cx.ratio).abs() > f32::EPSILON;
         self.what = what.clone();
-        let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
-        if change == views::Change::Content {
+        self.scale = cx.scale;
+        self.ratio = cx.ratio;
+        let pr = page_rect_at(r, cx.ratio);
+        let p = px(pr, cx.scale);
+        let sized = (p.w, p.h) != (self.page.size.w, self.page.size.h);
+        if change == views::Change::Content && !rescaled {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;
             self.swapped = true;
-            self.page.paint(cx, &self.glass, what, r, true)?;
+            self.page.paint(cx, &self.glass, what, pr, true)?;
         } else if change == views::Change::Page {
             self.key = key;
             let ring = self.page.ring.as_ref().and_then(|f| f.at());
@@ -1300,15 +1345,15 @@ impl Surface {
             let mut fill = || -> Result<()> {
                 // The selection frame crosses over from the old page.
                 if let Some(at) = ring {
-                    let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
+                    let f = Frame::new(cx.gfx, (p.w, p.h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
                     f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
                     next.root.Children()?.InsertAtTop(&f.visual)?;
-                    next.size = px(r, cx.scale);
+                    next.size = p;
                     self.glass.pin(&next.root, next.size.w, next.size.h)?;
                     self.glass.pin(&next.above, next.size.w, next.size.h)?;
                     next.ring = Some(f);
                 }
-                next.paint(cx, &self.glass, what, r, false)
+                next.paint(cx, &self.glass, what, pr, false)
             };
             // Half a page must not stay behind.
             fill().inspect_err(|_| next.remove(&self.glass))?;
@@ -1319,20 +1364,39 @@ impl Surface {
             let left = was.leave(out);
             self.old.push((was, Instant::now() + out));
             entered.and(left)?;
+        } else if rescaled {
+            // Scale changed live (e.g. bar size slider): rebuild at the new scale without fade lag.
+            self.key = key;
+            self.swapped |= change == views::Change::Content;
+            for (old, _) in self.old.drain(..) {
+                old.remove(&self.glass);
+            }
+            let mut next = Page::new(cx, &self.glass)?;
+            next.paint(cx, &self.glass, what, pr, false).inspect_err(|_| next.remove(&self.glass))?;
+            if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
+                b.resume(cx, what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
+            }
+            if let (Some(b), Some(old)) = (&mut next.day, &self.page.day) {
+                b.resume(cx, what, old.scroll)?;
+            }
+            std::mem::replace(&mut self.page, next).remove(&self.glass);
         } else if sized || other || dirty & views::topics(what) != 0 {
-            self.page.paint(cx, &self.glass, what, r, false)?;
+            self.page.paint(cx, &self.glass, what, pr, false)?;
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
+        self.scale = cx.scale;
+        self.ratio = cx.ratio;
         self.glass.style(style, &cx.st.pal)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
+        let pr = page_rect_at(self.rect, cx.ratio);
         let mut next = Page::new(cx, &self.glass)?;
-        next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
+        next.paint(cx, &self.glass, &self.what, pr, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;
         }
@@ -1344,7 +1408,7 @@ impl Surface {
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        self.rect.contains(x, y).then_some((x - self.rect.x, y - self.rect.y))
+        self.rect.contains(x, y).then_some(((x - self.rect.x) / self.ratio, (y - self.rect.y) / self.ratio))
     }
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
         let glass = &self.glass;
@@ -1376,7 +1440,7 @@ mod tests {
         use windows::Win32::UI::WindowsAndMessaging::*;
         let easel = Easel::new();
         let (st, k) = (state(), 1.5);
-        let cx = Cx { gfx: &easel.gfx, st: &st, motion: Motion::default(), ctx: screen(1080.0), scale: k };
+        let cx = Cx { gfx: &easel.gfx, st: &st, motion: Motion::default(), ctx: screen(1080.0), scale: k, ratio: 1.0 };
         let style = GlassStyle::new(&easel.gfx, smooth_compose::Backdrop::Solid, k, (1.0, 1.0), (0.0, 1.0)).unwrap();
         let s = Surface::new(&cx, &style, (2880.0, 1620.0), &What::Island(smooth_core::config::Island::Apps), rect(100.0, 1000.0, 60.0, 48.0), (0.5, 0.5)).unwrap();
         let island = play::Carrier::new(&easel.gfx, &s.glass).unwrap();
@@ -1422,7 +1486,7 @@ mod tests {
         let easel = crate::ui::tests::Easel::new();
         let st = crate::ui::tests::state();
         let motion = Motion { style: Default::default(), speed: Default::default(), reduced: true };
-        let cx = Cx { gfx: &easel.gfx, st: &st, motion, ctx: crate::ui::tests::screen(1080.0), scale: 1.0 };
+        let cx = Cx { gfx: &easel.gfx, st: &st, motion, ctx: crate::ui::tests::screen(1080.0), scale: 1.0, ratio: 1.0 };
         let glass = Glass::new(&easel.gfx, (1920.0, 1080.0)).unwrap();
         let mut page = Page::new(&cx, &glass).unwrap();
         let mut middle = |draw| {
@@ -1459,5 +1523,30 @@ mod tests {
         assert_eq!(ring_spring(s, true), None);
         assert_eq!(ring_spring(None, false), None);
         assert_eq!(ring_spring(None, true), None);
+    }
+
+    #[test]
+    fn surface_coordinates_and_pill_radius_scale_cleanly_at_bar_ratios() {
+        let easel = crate::ui::tests::Easel::new();
+        let st = crate::ui::tests::state();
+        let motion = Motion { style: Default::default(), speed: Default::default(), reduced: true };
+        for screen_scale in [1.0f32, 1.25, 1.5] {
+            for ratio in [0.7f32, 1.0, 1.3, 1.5] {
+                let bar_scale = screen_scale * ratio;
+                let cx = Cx { gfx: &easel.gfx, st: &st, motion, ctx: crate::ui::tests::screen(1080.0 / ratio), scale: bar_scale, ratio };
+                let style = GlassStyle::new(&easel.gfx, smooth_compose::Backdrop::Solid, screen_scale, (0.0, 1.0), (0.0, 1.0)).unwrap();
+                let r_screen = rect(100.0 * ratio, 900.0 * ratio, 160.0 * ratio, views::bar::PILL_H * ratio);
+                let s = Surface::new(&cx, &style, (1920.0 * screen_scale, 1080.0 * screen_scale), &What::Island(smooth_core::config::Island::Pill), r_screen, (0.5, 1.0)).unwrap();
+                let (pw, ph) = s.page_size();
+                assert!((pw - 160.0).abs() < 0.01 && (ph - views::bar::PILL_H).abs() < 0.01);
+                let local_spot = rect(12.0, 4.0, 32.0, 32.0);
+                let on_screen = s.to_screen(local_spot);
+                let back = s.local(on_screen.cx(), on_screen.cy()).unwrap();
+                assert!((back.0 - local_spot.cx()).abs() < 0.01 && (back.1 - local_spot.cy()).abs() < 0.01);
+                // Full pill rounding is preserved even at 150% bar scale.
+                let shape = s.shape_for(&st);
+                assert!((shape.radius - (views::bar::PILL_H / 2.0) * bar_scale).abs() < 0.01, "ratio={ratio} shape={shape:?}");
+            }
+        }
     }
 }

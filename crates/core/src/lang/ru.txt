@@ -1083,3 +1083,6 @@ Show all tray icons = Показать все значки трея
 Keep every tray icon on the bar instead of under the arrow = Показывать все значки на панели, а не под стрелкой
 Hidden tray = Скрытый трей
 Where to show the keyboard switcher = Где показывать выбор раскладки
+Bar size = Размер панели
+Transparency = Прозрачность
+How see-through the glass background is = Насколько прозрачен фон стекла

@@ -1087,3 +1087,6 @@ Show all tray icons = إظهار جميع أيقونات شريط المهام
 Keep every tray icon on the bar instead of under the arrow = إبقاء جميع الأيقونات على الشريط بدلًا من إخفائها تحت السهم
 Hidden tray = الدرج المخفي
 Where to show the keyboard switcher = مكان إظهار مبدّل لوحة المفاتيح
+Bar size = حجم الشريط
+Transparency = الشفافية
+How see-through the glass background is = مدى شفافية خلفية الزجاج

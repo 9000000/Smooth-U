@@ -1080,3 +1080,6 @@ Show all tray icons = 모든 트레이 아이콘 표시
 Keep every tray icon on the bar instead of under the arrow = 화살표 안에 숨기지 않고 모든 아이콘을 바에 표시
 Hidden tray = 숨김 트레이
 Where to show the keyboard switcher = 키보드 전환기 표시 위치
+Bar size = 바 크기
+Transparency = 투명도
+How see-through the glass background is = 유리 배경의 투명 정도

@@ -1081,3 +1081,6 @@ Show all tray icons = すべてのトレイアイコンを表示
 Keep every tray icon on the bar instead of under the arrow = 矢印の中にまとめず、すべてバー上に表示します
 Hidden tray = 隠しトレイ
 Where to show the keyboard switcher = キーボード切替の表示場所
+Bar size = バーのサイズ
+Transparency = 透明度
+How see-through the glass background is = ガラス背景の透け具合

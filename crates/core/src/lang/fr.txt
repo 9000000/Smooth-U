@@ -1084,3 +1084,6 @@ Show all tray icons = Afficher toutes les icônes
 Keep every tray icon on the bar instead of under the arrow = Garder toutes les icônes sur la barre plutôt que sous la flèche
 Hidden tray = Zone cachée
 Where to show the keyboard switcher = Où afficher le sélecteur de clavier
+Bar size = Taille de la barre
+Transparency = Transparence
+How see-through the glass background is = Degré de transparence de l'arrière-plan en verre

@@ -1081,3 +1081,6 @@ Show all tray icons = সব ট্রে আইকন দেখাও
 Keep every tray icon on the bar instead of under the arrow = তীরের নিচে না রেখে সব ট্রে আইকন বারেই দেখাও
 Hidden tray = লুকানো ট্রে
 Where to show the keyboard switcher = কীবোর্ড সুইচার কোথায় দেখানো হবে
+Bar size = বারের আকার
+Transparency = স্বচ্ছতা
+How see-through the glass background is = কাচের পটভূমি কতটা স্বচ্ছ

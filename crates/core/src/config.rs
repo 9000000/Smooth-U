@@ -417,7 +417,7 @@ pub struct General {
     /// `auto`, or the code of one of the languages in `i18n`.
     pub language: String,
     pub name: String,
-    /// Of everything Smooth shows, in per cent.
+    /// Of the bar, in per cent.
     #[serde(deserialize_with = "percent")]
     pub size: f32,
     pub replace_taskbar: bool,
@@ -459,6 +459,8 @@ pub struct Look {
     pub glass: Glass,
     /// 0 (nothing) – 0.95 (nearly solid).
     pub tint: f32,
+    /// How see-through the glass background is, in per cent (0 = default glass, 100 = fully transparent background).
+    pub transparency: f32,
     /// Liquid Glass refraction strength (0 – 100).
     pub glass_refraction: f32,
     /// Liquid Glass bevel/lens depth in logical pixels (4 – 60).
@@ -1186,6 +1188,7 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            transparency: 0.0,
             glass_refraction: 70.0,
             glass_depth: 23.0,
             glass_dispersion: 24.0,
@@ -1709,6 +1712,7 @@ impl Config {
         self.compact.position = self.compact.position.min(100);
         self.compact.inset = self.compact.inset.min(50);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.0, 0.95) } else { 0.62 };
+        self.look.transparency = if self.look.transparency.is_finite() { self.look.transparency.clamp(0.0, 100.0).round() } else { 0.0 };
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
@@ -2433,6 +2437,11 @@ tray_show_all = true
             let of = |v: &str| part(&Config::parse(&format!("[look]\n{key} = {v}")).look);
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
+        let tr_of = |v: &str| Config::parse(&format!("[look]\ntransparency = {v}")).look.transparency;
+        assert_eq!(["0", "42.6", "-5", "250.0", "nan", "\"clear\""].map(tr_of), [0.0, 43.0, 0.0, 100.0, 0.0, 0.0]);
+        let mut c = Config::default();
+        c.look.transparency = 65.0;
+        assert_eq!(c.reset(&["look.transparency"]).look.transparency, 0.0);
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

@@ -1082,3 +1082,6 @@ Show all tray icons = Zobrazit všechny ikony v liště
 Keep every tray icon on the bar instead of under the arrow = Ponechat všechny ikony na liště místo pod šipkou
 Hidden tray = Skrytá oblast
 Where to show the keyboard switcher = Kde zobrazit přepínač klávesnice
+Bar size = Velikost lišty
+Transparency = Průhlednost
+How see-through the glass background is = Jak průhledné je pozadí skla

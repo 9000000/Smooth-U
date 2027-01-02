@@ -1079,3 +1079,6 @@ Show all tray icons = Összes tálcaikon megjelenítése
 Keep every tray icon on the bar instead of under the arrow = Minden tálcaikon a sávon marad a nyíl helyett
 Hidden tray = Rejtett tálca
 Where to show the keyboard switcher = Hol jelenjen meg a billentyűzetváltó
+Bar size = Sáv mérete
+Transparency = Átlátszóság
+How see-through the glass background is = Mennyire átlátszó az üveg háttere

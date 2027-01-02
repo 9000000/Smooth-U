@@ -15,9 +15,22 @@ pub const MARGIN: f32 = 8.0;
 fn air(st: &State) -> f32 {
     st.cfg.bar.distance.min(4.0)
 }
-/// How deep the strip is that is kept free for the bar.
-pub fn strip(st: &State) -> f32 {
+/// Scale factor applied only to the bar (`general.size` / 100).
+pub fn bar_factor(st: &State) -> f32 {
+    st.cfg.general.size / 100.0
+}
+/// Screen context expressed in the bar's own units.
+pub fn bar_ctx(st: &State, ctx: Ctx) -> Ctx {
+    let f = bar_factor(st);
+    Ctx { w: ctx.w / f, h: ctx.h / f, ..ctx }
+}
+/// How deep the strip is in the bar's own units.
+fn bar_strip(st: &State) -> f32 {
     st.cfg.bar.distance + bar::PILL_H + air(st)
+}
+/// How deep the strip is that is kept free for the bar, in screen units.
+pub fn strip(st: &State) -> f32 {
+    bar_strip(st) * bar_factor(st)
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -36,29 +49,32 @@ pub fn mirrored(st: &State) -> bool {
     st.rtl && !st.cfg.bar.edge.upright()
 }
 
-/// Places in units of the interface, on a screen of `w`×`h` such units, in the order one reads, or from top to bottom. Fills
-/// in `ctx.apps`. `grown`: an island that has turned into a panel of that size; the others make room for it. Beside an
-/// upright bar there is room enough without that.
+/// Places in units of the screen, on a screen of `w`×`h` such units, in the order one reads, or from top to bottom. Fills
+/// in `ctx.apps` and `ctx.title` (in bar units). `grown`: an island that has turned into a panel of that size (in screen
+/// units); the others make room for it. Beside an upright bar there is room enough without that.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    let f = bar_factor(st);
+    let mut bctx = bar_ctx(st, *ctx);
+    let bgrown = grown.map(|(i, (w, h))| (i, (w / f, h / f)));
     let bar = &st.cfg.bar;
     let (edge, margin) = (bar.edge, bar.distance);
-    let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
-    let order: Vec<_> = st.islands_on(ctx.monitor).collect();
+    let (width, grown) = (edge.turn((bctx.w, bctx.h)).0, bgrown.filter(|_| !edge.upright()));
+    let order: Vec<_> = st.islands_on(bctx.monitor).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let long = |ctx: Ctx, i: Island| match i {
         Island::Pill if edge.upright() => bar::pill_slot(st, sh),
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
-    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
+    let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(bctx, *i) } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
-    if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
+    if (st.pill_away(bctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, bctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let tasks = st.tasks_on(ctx.monitor);
+    let tasks = st.tasks_on(bctx.monitor);
     let n = tasks.len();
     let start_slot = if bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() { bar::SLOT } else { 0.0 };
     let least = 10.0 + start_slot + if bar.recycle_bin { bar::SLOT } else { 0.0 };
@@ -66,8 +82,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let avail = loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         let room = (width - margin * 2.0).floor() - others;
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
-        if ctx.apps >= n.min(4) && room >= least {
+        bctx.apps = fit_apps(n, bar::SLOT, least, room);
+        if bctx.apps >= n.min(4) && room >= least {
             break room.max(0.0);
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
@@ -79,11 +95,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         };
         items.retain(|i| i.kind != out);
     };
-    let shown = n.min(ctx.apps);
+    let shown = n.min(bctx.apps);
     let icons_w = least + (shown + usize::from(shown < n)) as f32 * bar::SLOT;
-    ctx.title = bar::title_width(st, &tasks[..shown], (avail - icons_w).max(0.0));
+    bctx.title = bar::title_width(st, &tasks[..shown], (avail - icons_w).max(0.0));
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = long(*ctx, Island::Apps);
+        i.w = long(bctx, Island::Apps);
     }
     // The old single-row layout places a trailing desktop button in the corner
     // until the user explicitly adjusts spacing or creates separate zones.
@@ -123,19 +139,26 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let deep = match grown {
             Some((i, s)) if i == p.kind => s.1,
-            _ if p.kind == Island::Pill && !edge.upright() => bar::pill_height(st, ctx.monitor),
+            _ if p.kind == Island::Pill && !edge.upright() => bar::pill_height(st, bctx.monitor),
             _ => rest,
         };
         // Panels grow away from the edge.
-        (p.kind, edge.place((ctx.w, ctx.h), Seat { at: p.x, len: p.w, off: margin + (bar::PILL_H - rest) / 2.0, deep }))
+        (p.kind, edge.place((bctx.w, bctx.h), Seat { at: p.x, len: p.w, off: margin + (bar::PILL_H - rest) / 2.0, deep }))
     };
     let mut out: Vec<_> = placed.into_iter().map(place).collect();
-    if edge.upright() && !st.pill_away(ctx.monitor) {
-        lay_pill(st, sh, *ctx, &mut out);
+    if edge.upright() && !st.pill_away(bctx.monitor) {
+        lay_pill(st, sh, bctx, &mut out);
     }
     if mirrored(st) {
         // Up to here all counts from where the bar begins, which is the right end.
-        out.iter_mut().for_each(|p| p.1 = p.1.mirror(ctx.w));
+        out.iter_mut().for_each(|p| p.1 = p.1.mirror(bctx.w));
+    }
+    ctx.apps = bctx.apps;
+    ctx.title = bctx.title;
+    if (f - 1.0).abs() > f32::EPSILON {
+        for (_, r) in &mut out {
+            *r = rect(r.x * f, r.y * f, r.w * f, r.h * f);
+        }
     }
     out
 }
@@ -154,7 +177,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
             let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(margin, most);
             *r = edge.place(screen, Seat { at, len, off: margin, deep });
         }
-        None if tells_beside(st, ctx.monitor) => all.push((Island::Pill, edge.place(screen, Seat { at: alone(st, ctx, len), len, off: strip(st), deep }))),
+        None if tells_beside(st, ctx.monitor) => all.push((Island::Pill, edge.place(screen, Seat { at: alone_margin(st, ctx, len, margin), len, off: bar_strip(st), deep }))),
         None => {}
     }
 }
@@ -163,6 +186,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 /// application count establish a new anchor, never a changing pill label.
 pub struct AppsAnchor {
     width: f32,
+    size: f32,
     tasks: usize,
     titled: usize,
     several: Several,
@@ -181,12 +205,16 @@ impl AppsAnchor {
         let titled = list.iter().filter(|t| bar::task_has_title(st, t)).count();
         let bar = &st.cfg.bar;
         let position = bar.position(Island::Apps);
-        if saved
-            .as_ref()
-            .is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.titled != titled || a.several != bar.several || a.titles != bar.titles || a.position != position || a.order != bar.order)
-        {
+        let size = st.cfg.general.size;
+        let f = bar_factor(st);
+        let dist = bar.distance * f;
+        let gap = GAP * f;
+        if saved.as_ref().is_none_or(|a| {
+            a.width != ctx.w || a.size != size || a.tasks != tasks || a.titled != titled || a.several != bar.several || a.titles != bar.titles || a.position != position || a.order != bar.order
+        }) {
             *saved = Some(Self {
                 width: ctx.w,
+                size,
                 tasks,
                 titled,
                 several: bar.several,
@@ -218,10 +246,10 @@ impl AppsAnchor {
         let Some(apps) = home(Island::Apps) else { return };
         row[at].1 = apps;
         let bottom = bar.edge == Edge::Bottom;
-        row[at].1.y = if bottom { ctx.h - bar.distance - apps.h } else { bar.distance };
+        row[at].1.y = if bottom { ctx.h - dist - apps.h } else { dist };
         let mut panel_fits = grown.is_none();
         for left in [true, false] {
-            let mut edge = if left { apps.x - GAP } else { apps.right() + GAP };
+            let mut edge = if left { apps.x - gap } else { apps.right() + gap };
             let count = if left { at } else { row.len() - at - 1 };
             for n in 0..count {
                 let (kind, r) = &mut row[if left { at - 1 - n } else { at + 1 + n }];
@@ -232,11 +260,11 @@ impl AppsAnchor {
                     }
                     r.w = w;
                     r.h = h;
-                    r.y = if bottom { ctx.h - bar.distance - h } else { bar.distance };
+                    r.y = if bottom { ctx.h - dist - h } else { dist };
                 }
                 let base = home(*kind).unwrap_or(*r);
                 r.x = if left { edge.min(base.right()).max(MARGIN + r.w).min(edge) - r.w } else { edge.max(base.x).min(ctx.w - MARGIN - r.w).max(edge) };
-                edge = if left { r.x - GAP } else { r.right() + GAP };
+                edge = if left { r.x - gap } else { r.right() + gap };
             }
         }
         if !panel_fits {
@@ -246,7 +274,7 @@ impl AppsAnchor {
         }
         // Keep mandatory controls reachable on a narrow monitor when a long
         // notification no longer fits between the dock and the screen edge.
-        let mut line = bar::H;
+        let mut line = bar::H * f;
         row.retain_mut(|(kind, r)| {
             if r.x >= MARGIN && r.right() <= ctx.w - MARGIN {
                 return true;
@@ -254,8 +282,8 @@ impl AppsAnchor {
             if !kind.fixed() || grown.is_some() {
                 return false;
             }
-            line += GAP;
-            r.y = if bottom { ctx.h - bar.distance - line - r.h } else { bar.distance + line };
+            line += gap;
+            r.y = if bottom { ctx.h - dist - line - r.h } else { dist + line };
             r.x = r.x.clamp(MARGIN, (ctx.w - MARGIN - r.w).max(MARGIN));
             line += r.h;
             true
@@ -286,8 +314,9 @@ fn locked_apps_keep_their_bounds() {
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
+    let f = bar_factor(st);
     let pill = if st.cfg.bar.edge.upright() { bar::PILL_H } else { bar::pill_height(st, monitor) };
-    st.cfg.bar.distance + pill + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+    (st.cfg.bar.distance + pill) * f + if st.cfg.bar.magnify { 16.0 * f } else { 10.0 }
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
@@ -313,25 +342,28 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty_tray = st.cfg.bar.edge.turn(bar::size(st, sh, ctx, Island::Tray)).0 == 0.0;
+    let empty_tray = st.cfg.bar.edge.turn(bar::size(st, sh, bar_ctx(st, ctx), Island::Tray)).0 == 0.0;
     let idle_pill = st.pill_away(ctx.monitor);
     smooth_core::layout::missing_islands(st.islands_on(ctx.monitor), |i| there.iter().any(|t| t.0 == i), empty_tray, idle_pill)
 }
 /// Where along the bar a pill of that length goes when it comes out without the others: into the middle, or to its end.
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
+    alone_margin(st, ctx, len, st.cfg.bar.distance * bar_factor(st))
+}
+fn alone_margin(st: &State, ctx: Ctx, len: f32, margin: f32) -> f32 {
     let whole = st.cfg.bar.edge.turn((ctx.w, ctx.h)).0;
-    let far = (whole - st.cfg.bar.distance - len).floor();
+    let far = (whole - margin - len).floor();
     match st.cfg.bar.zone(Island::Pill) {
         Some(Zone::Left) => {
             if mirrored(st) {
                 far
             } else {
-                st.cfg.bar.distance
+                margin
             }
         }
         Some(Zone::Right) => {
             if mirrored(st) {
-                st.cfg.bar.distance
+                margin
             } else {
                 far
             }
@@ -347,7 +379,8 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| from(x, p.1.w) - from(p.1.x, p.1.w)).filter(|dx| *dx != 0.0) else { return };
     let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
-    let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
+    let f = bar_factor(st);
+    let row = make_room(&row, *panel, ctx.w, GAP * f, st.cfg.bar.distance * f);
     places.retain_mut(|(k, r)| row.iter().find(|p| p.kind == *k).map(|p| r.x = from(p.x, r.w)).is_some());
 }
 
@@ -376,7 +409,7 @@ fn popover_at(st: &State, ctx: Ctx, from: (f32, f32), size: (f32, f32)) -> Rect 
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
     let (from, (len, deep)) = (edge.seat(screen, from), edge.turn(s));
-    let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
+    let off = from.far().max((st.cfg.bar.distance + bar::PILL_H - 3.0) * bar_factor(st)) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
@@ -1024,5 +1057,49 @@ mod tests {
                 assert!(sink(&st) >= 0.0, "it never leaves the edge");
             }
         }
+    }
+
+    #[test]
+    fn bar_size_scales_only_the_bar_not_grown_panels_or_popovers() {
+        let sh = shared();
+        for size in [70.0, 100.0, 130.0, 150.0] {
+            let f = size / 100.0;
+            for edge in Edge::ALL.iter().copied() {
+                let (mut ctx, mut st) = screen(1920.0, 1080.0);
+                st.cfg.general.size = size;
+                st.cfg.bar.edge = edge;
+                let rest = islands(&st, &sh, &mut ctx, None);
+                let seat = |r: Rect| edge.seat((ctx.w, ctx.h), r);
+                let pill = rest.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
+                assert!((seat(pill).deep - bar::PILL_H * f).abs() < 0.01, "{edge:?} size={size}: {pill:?}");
+                assert!((strip(&st) - (st.cfg.bar.distance + bar::PILL_H + st.cfg.bar.distance.min(4.0)) * f).abs() < 0.01);
+                // Popovers and corner cards stay clear of the scaled bar.
+                let pop = popover(&st, ctx, pill, (456.0, 500.0));
+                assert_eq!((pop.w, pop.h), (456.0, 500.0));
+                assert!(seat(pop).off >= seat(pill).far() + 9.99, "{edge:?} size={size}: pop={pop:?} pill={pill:?}");
+                let card = corner(&st, ctx, Corner::BottomRight, (360.0, 90.0));
+                assert!(seat(card).off >= strip(&st) + MARGIN - 0.01, "{edge:?} size={size}: card={card:?}");
+                // An in-place grown panel keeps its exact unscaled 100% size on horizontal bars.
+                if !edge.upright() {
+                    let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (456.0, 620.0))));
+                    let grown = open.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
+                    assert!((grown.w - 456.0).abs() < 0.01 && (grown.h - 620.0).abs() < 0.01, "{edge:?} size={size}: {grown:?}");
+                    let apps = open.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+                    assert!((apps.h - bar::H * f).abs() < 0.01, "{edge:?} size={size}: {apps:?}");
+                }
+            }
+        }
+        // Locked apps anchor refreshes when bar size changes.
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.cfg.bar.lock_apps = true;
+        let mut saved = None;
+        let mut row100 = islands(&st, &sh, &mut ctx, None);
+        AppsAnchor::place(&mut saved, &st, &mut ctx, &mut row100, &mut None);
+        let h100 = row100.iter().find(|(i, _)| *i == Island::Apps).unwrap().1.h;
+        st.cfg.general.size = 140.0;
+        let mut row140 = islands(&st, &sh, &mut ctx, None);
+        AppsAnchor::place(&mut saved, &st, &mut ctx, &mut row140, &mut None);
+        let h140 = row140.iter().find(|(i, _)| *i == Island::Apps).unwrap().1.h;
+        assert!((h140 - h100 * 1.4).abs() < 0.01, "h100={h100} h140={h140}");
     }
 }

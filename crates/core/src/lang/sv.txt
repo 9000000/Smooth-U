@@ -1082,3 +1082,6 @@ Show all tray icons = Visa alla meddelandeikoner
 Keep every tray icon on the bar instead of under the arrow = Behåll alla ikoner på listen i stället för under pilen
 Hidden tray = Dold yta
 Where to show the keyboard switcher = Var tangentbordsväljaren ska visas
+Bar size = Storlek på fältet
+Transparency = Genomskinlighet
+How see-through the glass background is = Hur genomskinlig glasbakgrunden är

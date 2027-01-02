@@ -1081,3 +1081,6 @@ Show all tray icons = Tampilkan semua ikon baki
 Keep every tray icon on the bar instead of under the arrow = Tampilkan semua ikon di bilah, bukan di bawah panah
 Hidden tray = Baki tersembunyi
 Where to show the keyboard switcher = Lokasi penampil pengalih papan ketik
+Bar size = Ukuran bilah
+Transparency = Transparansi
+How see-through the glass background is = Seberapa transparan latar belakang kaca

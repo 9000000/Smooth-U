@@ -1082,3 +1082,6 @@ Show all tray icons = Alle Infosymbole anzeigen
 Keep every tray icon on the bar instead of under the arrow = Alle Symbole direkt auf der Leiste statt unter dem Pfeil zeigen
 Hidden tray = Verstecktes Fach
 Where to show the keyboard switcher = Wo der Tastaturumschalter erscheint
+Bar size = Größe der Leiste
+Transparency = Transparenz
+How see-through the glass background is = Wie durchsichtig der Glashintergrund ist

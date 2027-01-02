@@ -1085,3 +1085,6 @@ Show all tray icons = Показване на всички икони в тре�
 Keep every tray icon on the bar instead of under the arrow = Всички икони да стоят на лентата вместо под стрелката
 Hidden tray = Скрит трей
 Where to show the keyboard switcher = Къде да се показва превключвателят на клавиатурата
+Bar size = Размер на лентата
+Transparency = Прозрачност
+How see-through the glass background is = Колко прозрачен е фонът на стъклото

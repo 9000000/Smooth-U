@@ -1087,3 +1087,6 @@ Show all tray icons = نمایش همه نمادهای سینی سیستم
 Keep every tray icon on the bar instead of under the arrow = همه نمادها را به‌جای زیر فلش روی خود نوار نگه دار
 Hidden tray = سینی پنهان
 Where to show the keyboard switcher = محل نمایش تغییر‌دهنده زبان صفحه‌کلید
+Bar size = اندازه نوار
+Transparency = شفافیت
+How see-through the glass background is = میزان شفافیت پس‌زمینه شیشه

@@ -1082,3 +1082,6 @@ Show all tray icons = Tüm tepsi simgelerini göster
 Keep every tray icon on the bar instead of under the arrow = Tüm simgeleri ok altında değil doğrudan çubukta tutar
 Hidden tray = Gizli tepsi
 Where to show the keyboard switcher = Klavye değiştiricinin konumu
+Bar size = Çubuk boyutu
+Transparency = Saydamlık
+How see-through the glass background is = Cam arka planının ne kadar saydam olduğu

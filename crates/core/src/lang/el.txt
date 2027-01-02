@@ -1082,3 +1082,6 @@ Show all tray icons = Εμφάνιση όλων των εικονιδίων πε
 Keep every tray icon on the bar instead of under the arrow = Κράτησε όλα τα εικονίδια στη γραμμή αντί κάτω από το βέλος
 Hidden tray = Κρυφή περιοχή
 Where to show the keyboard switcher = Πού θα εμφανίζεται ο επιλογέας πληκτρολογίου
+Bar size = Μέγεθος γραμμής
+Transparency = Διαφάνεια
+How see-through the glass background is = Πόσο διαφανές είναι το φόντο του γυαλιού

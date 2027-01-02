@@ -1082,3 +1082,6 @@ Show all tray icons = Kuva kõik salveikoonid
 Keep every tray icon on the bar instead of under the arrow = Hoia kõik ikoonid ribal, mitte noole all
 Hidden tray = Peidetud salv
 Where to show the keyboard switcher = Kus kuvada klaviatuurivahetajat
+Bar size = Riba suurus
+Transparency = Läbipaistvus
+How see-through the glass background is = Kui läbipaistev on klaasi taust

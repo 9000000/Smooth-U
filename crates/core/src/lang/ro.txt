@@ -1080,3 +1080,6 @@ Show all tray icons = Afișează toate pictogramele din tavă
 Keep every tray icon on the bar instead of under the arrow = Păstrează toate pictogramele pe bară în loc de sub săgeată
 Hidden tray = Tavă ascunsă
 Where to show the keyboard switcher = Unde să apară comutatorul de tastatură
+Bar size = Dimensiunea barei
+Transparency = Transparență
+How see-through the glass background is = Cât de transparent este fundalul sticlei

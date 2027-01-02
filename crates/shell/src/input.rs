@@ -874,7 +874,8 @@ impl App {
                 }
                 self.feel(n, slot, place, Some((x, y)));
                 // Next to its icons the island of the tray is taken itself. What is below them is the edge of the screen and counts as the icon.
-                let beside = slot == Slot::Bar(Island::Tray) && r.contains(x, y) && !r.center(24.0, 24.0).contains(x, y);
+                let grab = 24.0 * crate::layout::bar_factor(&self.st);
+                let beside = slot == Slot::Bar(Island::Tray) && r.contains(x, y) && !r.center(grab, grab).contains(x, y);
                 let drag = spot.drag.clone().filter(|_| !beside);
                 let pin = match &spot.act {
                     Act::StartTile(tile) => Some(tile.clone()),
@@ -887,7 +888,7 @@ impl App {
     /// What was pressed gives way and lights up at that point; `None` when it is let go.
     fn feel(&mut self, n: usize, slot: Slot, place: Place, at: Option<(f32, f32)>) {
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
-            s.page.press(cx, place, at.map(|(x, y)| (x - s.rect.x, y - s.rect.y)))?;
+            s.page.press(cx, place, at.and_then(|(x, y)| s.local(x, y)))?;
             match s.page.spot(place).and_then(|p| p.pic.as_ref()) {
                 Some(key) => s.page.poke(cx, key, if at.is_some() { Poke::Down } else { Poke::Up }),
                 None => Ok(()),
@@ -1081,11 +1082,7 @@ impl App {
                 }
             }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
-            // The slider itself would be another one in the middle of being dragged.
-            Slide::Size => {
-                self.st.size = Some(General::size_at(v));
-                self.dirty |= topic::VIEW;
-            }
+            Slide::Size => self.set(|c| c.general.size = General::size_at(v)),
             Slide::ShadowX | Slide::ShadowY => self.set(|c| {
                 let d = ((v * 2.0 - 1.0) * smooth_core::config::BarShadow::RANGE as f32).round() as i16;
                 if matches!(s, Slide::ShadowX) {
@@ -1099,6 +1096,7 @@ impl App {
             Slide::CompactInset => self.set(|c| c.compact.inset = (v * 50.0).round() as u8),
             Slide::Compact => self.set(|c| c.compact.position = (v * 100.0).round() as u8),
             Slide::Tint => self.set(|c| c.look.tint = smooth_core::config::Look::THICKEST * v),
+            Slide::Transparency => self.set(|c| c.look.transparency = (v * 100.0).round()),
             Slide::Knob(k) => self.set(|c| k.turn(c, v)),
             Slide::Wheel(d) => {
                 let app = self.st.program.clone();
@@ -1174,17 +1172,17 @@ impl App {
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(key, _) = &self.grab else { return };
         let key = key.clone();
-        let (scale, edge) = (self.screens[n].scale, self.screens[n].edge);
+        let edge = self.screens[n].edge;
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let start = edge.turn((s.rect.x, s.rect.y)).0;
+        let (start, ratio) = (edge.turn((s.rect.x, s.rect.y)).0, s.ratio);
         // In the order of the icons, which can be from right to left.
         let way = if crate::layout::mirrored(&self.st) { -1.0 } else { 1.0 };
         let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
         let Some(from) = all.iter().position(|c| *c.1 == key) else { return };
-        let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), way * (edge.turn(p.r.center_point()).0 + start))).collect();
+        let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), way * edge.turn(s.to_screen(p.r).center_point()).0)).collect();
         // Not over the Start button or another island.
-        let at = way * (way * x).clamp(centres[0].1, centres[centres.len() - 1].1) - start;
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(edge, &key, at, scale));
+        let at = (way * (way * x).clamp(centres[0].1, centres[centres.len() - 1].1) - start) / ratio;
+        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.carry(edge, &key, at, cx.scale));
         // The others make room.
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, way * x);
         // The windows of an app stay together.
@@ -1226,8 +1224,9 @@ impl App {
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
+        let f = crate::layout::bar_factor(&self.st);
         let item = |i: Island, r: Rect| match i {
-            Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) },
+            Island::Pill if s.edge.upright() => Item { kind: i, w: crate::views::bar::pill_slot(&self.st, &self.gfx.shared) * f },
             _ => Item { kind: i, w: s.edge.turn((r.w, r.h)).0 },
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
@@ -1238,7 +1237,7 @@ impl App {
         let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
         // From where the bar begins.
         let x = if crate::layout::mirrored(&self.st) { whole - x } else { x };
-        let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP, bar.distance);
+        let to = drop_at([&others[0], &others[1], &others[2]], held, x, now, whole, GAP * f, bar.distance * f);
         if to != now {
             let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
             self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
@@ -1928,7 +1927,7 @@ impl App {
         if self.st.field.is_some() {
             if let Some((n, slot)) = self.front() {
                 let s = &self.screens[n];
-                if let Some(r) = s.surface(slot).and_then(|f| Some(f.page.caret()?.offset(f.rect.x, f.rect.y))) {
+                if let Some(r) = s.surface(slot).and_then(|f| Some(f.to_screen(f.page.caret()?))) {
                     let r = crate::surface::px(r, s.scale);
                     win::caret(s.input, r.x as i32 - s.input_bounds.0, r.y as i32 - s.input_bounds.1, r.h as i32);
                 }

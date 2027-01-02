@@ -1081,3 +1081,6 @@ Show all tray icons = 显示所有托盘图标
 Keep every tray icon on the bar instead of under the arrow = 将所有托盘图标直接显示在栏上，而非收进箭头里
 Hidden tray = 隐藏托盘
 Where to show the keyboard switcher = 输入法切换器的显示位置
+Bar size = 应用栏大小
+Transparency = 透明度
+How see-through the glass background is = 玻璃背景的透明程度
